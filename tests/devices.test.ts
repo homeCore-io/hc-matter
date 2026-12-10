@@ -3,9 +3,11 @@
 // dump, not a hand-written one.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { availableOf, buttonPatches, commandFor, devicesOf, devicesTouchedBy, stateOf, type Device, type NodeData } from "../src/devices.js";
+import { availableOf, buttonPatches, commandFor, devicesOf as devicesFor, devicesTouchedBy, stateOf, type Device, type NodeData } from "../src/devices.js";
 
 const fixture = (): NodeData => JSON.parse(readFileSync(new URL("./fixtures/standin-node.json", import.meta.url), "utf8"));
+// As the plugin builds them: the SDK's deviceId for plugin.matter.
+const devicesOf = (n: NodeData) => devicesFor(n, (local) => `matter.${local}`);
 
 const byName = (devices: Device[], name: string) => {
   const d = devices.find((x) => x.name === name);
@@ -24,10 +26,20 @@ describe("devices of a bridge", () => {
   it("names devices by what they are, so pairing again brings back the same ids", () => {
     // The node's UniqueID and each bridged device's, hashed: not the node number.
     const ids = devices.map((d) => d.id);
-    for (const id of ids) expect(id).toMatch(/^matter_[0-9a-f]{12}_[0-9a-f]{8}$/);
+    for (const id of ids) expect(id).toMatch(/^matter\.[0-9a-f]{12}_[0-9a-f]{8}$/);
     expect(new Set(ids).size).toBe(ids.length);
     const repaired = devicesOf({ ...fixture(), node_id: 7 }).map((d) => d.id);
     expect(repaired).toEqual(ids);
+  });
+
+  it("makes local ids homeCore accepts, and says each device's id from before", () => {
+    for (const d of devices) {
+      const local = d.id.slice("matter.".length);
+      // homeCore's local-id rule (the SDK's validLocalId).
+      expect(local).toMatch(/^[a-z0-9][a-z0-9_-]{0,63}$/);
+      // TRANSITION(plugin-identity): the id before ids carried their instance.
+      expect(d.previousId).toBe(`matter_${local}`);
+    }
   });
 
   it("follows a bridged device the bridge has moved to another endpoint", () => {
@@ -197,9 +209,9 @@ describe("a plain node", () => {
     const [d, ...rest] = devicesOf(node);
     expect(rest).toEqual([]);
     // No UniqueID (optional before Matter 1.2): the node number it is.
-    expect(d).toMatchObject({ id: "matter_n9007199254740993_1", name: "Acme Door Sensor", kind: "contact_sensor" });
+    expect(d).toMatchObject({ id: "matter.n9007199254740993_1", previousId: "matter_n9007199254740993_1", name: "Acme Door Sensor", kind: "contact_sensor" });
     const withUid = devicesOf({ ...node, attributes: { ...node.attributes, "0/40/18": "acme-0001" } })[0];
-    expect(withUid.id).toMatch(/^matter_[0-9a-f]{12}_1$/);
+    expect(withUid.id).toMatch(/^matter\.[0-9a-f]{12}_1$/);
     expect(stateOf(node, d)).toMatchObject({ open: true, battery_pct: 100, battery_low: true, vendor: "Acme" });
     expect(devicesTouchedBy(node, [d], "0/47/12")).toEqual([d]);
   });

@@ -58,6 +58,8 @@ declare module "homecore-plugin-sdk" {
   export class PluginBase {
     constructor(opts: PluginOptions);
     readonly pluginId: string;
+    /** `<instance>.<local>` for one of this plugin's devices; throws on a local id that is not `a-z 0-9 _ -` (at most 64). */
+    deviceId(local: string): string;
     notices: PluginNotices;
     logLevel: string;
     run(): unknown;
@@ -67,7 +69,8 @@ declare module "homecore-plugin-sdk" {
     withUiDir(dir: string, version: string): this;
     enableDevicePersistence(path: string): void;
     reconcileDevices(live: Iterable<string>): { staleUnregistered: string[]; unknownInLive: string[] };
-    registerDeviceFull(deviceId: string, name: string, opts?: { deviceType?: string; area?: string; capabilities?: object }): void;
+    // previousId: TRANSITION(plugin-identity), the id before ids carried their instance.
+    registerDeviceFull(deviceId: string, name: string, opts?: { deviceType?: string; area?: string; capabilities?: object; previousId?: string }): void;
     registerDeviceSchema(deviceId: string, schema: object): void;
     unregisterDevice(deviceId: string): void;
     publishState(deviceId: string, state: object, options?: { change?: object }): void;

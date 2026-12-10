@@ -1,7 +1,7 @@
 // Matter endpoints as homeCore devices.
 //
 // One homeCore device per endpoint that has a device type of its own (bridged
-// endpoints included), id `matter_<node>_<endpoint>`. What it reports and takes
+// endpoints included), id `matter.<node uid>_<endpoint>`. What it reports and takes
 // is decided cluster by cluster ("traits"), in homeCore's names and units
 // (core's device_vocabulary). Everything here is pure: a node's attributes in,
 // devices, state and Matter operations out, so it is tested against a node
@@ -57,6 +57,12 @@ export type MatterOp =
 
 export interface Device {
   id: string;
+  /**
+   * TRANSITION(plugin-identity): the id it had before ids carried their
+   * instance (`matter_<local>`), sent at registration so homeCore moves the
+   * device, its rules and history over. Goes with the SDKs' `previousId`.
+   */
+  previousId: string;
   nodeId: string;
   endpoint: number;
   name: string;
@@ -89,22 +95,31 @@ function tag(uid: string, length: number): string {
 }
 
 /**
- * A device's homeCore id, from what the device says it is rather than the
- * node number this controller happened to give it, so pairing it again
- * (a reset, a lost fabric) brings back the same device, with its name, room,
- * history and automations.
- *
- * - `matter_<node uid>_<endpoint>`: a device's own endpoints.
- * - `matter_<node uid>_<bridged uid>`: a device behind a bridge, which a
- *   bridge may move to another endpoint; `…_<endpoint>` added for a part of
- *   one (an endpoint under the bridged one).
- * - `matter_n<node>_<endpoint>`: a node that gives no unique id (before
- *   Matter 1.2 it was optional).
+ * Turns a local id into the plugin's device id (`matter.<local>`): the SDK's
+ * `deviceId`, handed in so this file stays pure.
  */
-export function deviceId(node: NodeData, endpoint: number, view?: EndpointView): string {
+export type IdFor = (local: string) => string;
+
+/**
+ * A device's local id (its homeCore id without the plugin's instance), from
+ * what the device says it is rather than the node number this controller
+ * happened to give it, so pairing it again (a reset, a lost fabric) brings
+ * back the same device, with its name, room, history and automations.
+ *
+ * - `<node uid>_<endpoint>`: a device's own endpoints.
+ * - `<node uid>_<bridged uid>`: a device behind a bridge, which a bridge may
+ *   move to another endpoint; `…_<endpoint>` added for a part of one (an
+ *   endpoint under the bridged one).
+ * - `n<node>_<endpoint>`: a node that gives no unique id (before Matter 1.2
+ *   it was optional).
+ *
+ * The uids are hashed (12 and 8 hex digits): short, and always a valid
+ * local id.
+ */
+export function localDeviceId(node: NodeData, endpoint: number, view?: EndpointView): string {
   const uid = node.attributes[`0/${Cluster.BasicInformation}/${Attr.BasicInformation.UniqueId}`];
-  if (typeof uid !== "string" || !uid) return `matter_n${nodeIdOf(node)}_${endpoint}`;
-  const base = `matter_${tag(uid, 12)}`;
+  if (typeof uid !== "string" || !uid) return `n${nodeIdOf(node)}_${endpoint}`;
+  const base = tag(uid, 12);
   for (const ep of view?.searched ?? []) {
     const b = view!.at(ep, Cluster.BridgedDeviceBasicInformation, Attr.BridgedDeviceBasicInformation.UniqueId);
     if (typeof b === "string" && b) return ep === endpoint ? `${base}_${tag(b, 8)}` : `${base}_${tag(b, 8)}_${endpoint}`;
@@ -907,8 +922,8 @@ const KIND_WORD: Record<string, string> = {
   water_sensor: "leak", rain_sensor: "rain", air_quality_sensor: "air quality", remote: "remote", smoke_alarm: "alarm",
 };
 
-/** Every device a node has, with its schema. */
-export function devicesOf(node: NodeData): Device[] {
+/** Every device a node has, with its schema; `idFor` makes its homeCore id. */
+export function devicesOf(node: NodeData, idFor: IdFor): Device[] {
   const nodeId = nodeIdOf(node);
   const all = found(node);
   const names = all.map(baseName);
@@ -932,8 +947,12 @@ export function devicesOf(node: NodeData): Device[] {
     }
     if (unmappedClusters(f.view)) schema.attributes.matter_unmapped_clusters = diag("Matter clusters not shown");
     if (schema.actions!.length === 0) delete schema.actions;
+    const local = localDeviceId(node, f.endpoint, f.view);
     return {
-      id: deviceId(node, f.endpoint, f.view), nodeId, endpoint: f.endpoint, name, kind: f.kind,
+      id: idFor(local),
+      // TRANSITION(plugin-identity): goes with Device.previousId.
+      previousId: `matter_${local}`,
+      nodeId, endpoint: f.endpoint, name, kind: f.kind,
       matterType: f.types.map(deviceTypeName).join(", "), schema,
       ...(f.buttons ? { buttons: f.buttons } : {}),
     };

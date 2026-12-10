@@ -17,7 +17,10 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const mqtt = createRequire(join(root, "node_modules", "homecore-plugin-sdk", "index.js"))("mqtt");
+const sdkRequire = createRequire(join(root, "node_modules", "homecore-plugin-sdk", "index.js"));
+const mqtt = sdkRequire("mqtt");
+// A device's topics, as the SDK builds them (`homecore/devices/matter/<local>/…`).
+const { deviceTopic } = sdkRequire("./index.js");
 const host = process.env.BROKER_HOST ?? "127.0.0.1";
 const port = Number(process.env.BROKER_PORT ?? 1883);
 const work = mkdtempSync(join(tmpdir(), "hcm-e2e-"));
@@ -133,20 +136,20 @@ try {
 
   // ── A command, and the state that comes back ────────────────────────────────
   const lamp = id("Desk Lamp");
-  client.publish(`homecore/devices/${lamp}/cmd`, JSON.stringify({ on: true, brightness_pct: 50 }));
-  await waitFor("the lamp on at 50 %", (t, b) => t.startsWith(`homecore/devices/${lamp}/state`) && b?._merged?.on === true && b?._merged?.brightness_pct === 50);
+  client.publish(deviceTopic(lamp, "cmd"), JSON.stringify({ on: true, brightness_pct: 50 }));
+  await waitFor("the lamp on at 50 %", (t, b) => t.startsWith(deviceTopic(lamp, "state")) && b?._merged?.on === true && b?._merged?.brightness_pct === 50);
   say("the lamp turned on at 50 %");
 
   // ── A button pressed on the device ──────────────────────────────────────────
   const remote = id("Bedside Button");
   press({ device: "remote", press: "short" });
-  await waitFor("the remote's press", (t, b) => t === `homecore/devices/${remote}/state/partial` && b?.pushed === 1);
+  await waitFor("the remote's press", (t, b) => t === deviceTopic(remote, "state/partial") && b?.pushed === 1);
   say("the remote's press reached homeCore's names");
 
   // ── An alarm ───────────────────────────────────────────────────────────────
   const alarm = id("Hallway Alarm");
   press({ device: "alarm", co: 2 });
-  await waitFor("carbon monoxide", (t, b) => t.startsWith(`homecore/devices/${alarm}/state`) && b?._merged?.co_detected === true);
+  await waitFor("carbon monoxide", (t, b) => t.startsWith(deviceTopic(alarm, "state")) && b?._merged?.co_detected === true);
   say("the alarm's CO reached homeCore's co_detected");
 
   say("PASS");
