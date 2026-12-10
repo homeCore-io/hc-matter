@@ -14,7 +14,8 @@
     "id": "plugin.matter",
     "name": "Matter",
     "category": "Devices",
-    "ui": "ui/dist"
+    "ui": "ui/dist",
+    "min_core": "0.3.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && npm --prefix ui ci --ignore-scripts --no-audit --no-fund && npm --prefix ui run build",
