@@ -20,7 +20,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const sdkRequire = createRequire(join(root, "node_modules", "homecore-plugin-sdk", "index.js"));
 const mqtt = sdkRequire("mqtt");
 // A device's topics, as the SDK builds them (`homecore/devices/matter/<local>/…`).
-const { deviceTopic } = sdkRequire("./index.js");
+const { deviceTopic, parseDeviceTopic } = sdkRequire("./index.js");
 const host = process.env.BROKER_HOST ?? "127.0.0.1";
 const port = Number(process.env.BROKER_PORT ?? 1883);
 const work = mkdtempSync(join(tmpdir(), "hcm-e2e-"));
@@ -52,10 +52,10 @@ client.on("message", (topic, payload) => {
   } catch {
     // plain text (status, availability)
   }
-  const m = /^homecore\/devices\/([^/]+)\/state(\/partial)?$/.exec(topic);
-  if (m && body && typeof body === "object") {
-    states.set(m[1], m[2] ? { ...(states.get(m[1]) ?? {}), ...body } : { ...body });
-    body = { ...body, _merged: states.get(m[1]) };
+  const dt = parseDeviceTopic(topic);
+  if (dt && (dt.kind === "state" || dt.kind === "state/partial") && body && typeof body === "object") {
+    states.set(dt.deviceId, dt.kind === "state/partial" ? { ...(states.get(dt.deviceId) ?? {}), ...body } : { ...body });
+    body = { ...body, _merged: states.get(dt.deviceId) };
   }
   seen.push({ topic, body });
   for (const w of [...waiters]) if (w.test(topic, body)) {
