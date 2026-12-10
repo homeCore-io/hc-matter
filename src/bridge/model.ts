@@ -76,12 +76,13 @@ export function homeName(d: HomeDevice): string {
 /**
  * What a homeCore device can be on the bridge, or why not. Devices that came
  * from Matter in the first place are never offered: the other app pairs them
- * itself, and a loop would show each twice.
+ * itself, and a loop would show each twice. `keyId` is the id its parts are
+ * named from: its own, or the one it was shared under before a rename.
  */
-export function partsFor(d: HomeDevice, ownPluginId: string): BridgePart[] | { reason: string } {
+export function partsFor(d: HomeDevice, ownPluginId: string, keyId: string = d.device_id): BridgePart[] | { reason: string } {
   if (d.plugin_id === ownPluginId) return { reason: "It is a Matter device already: share it from this plugin's paired devices instead." };
   const t = d.device_type ?? "";
-  const key = partKey(d.device_id);
+  const key = partKey(keyId);
   switch (t) {
     case "light": {
       const color = has(d, "color_xy") && writable(d, "color_xy");
@@ -116,7 +117,7 @@ export function partsFor(d: HomeDevice, ownPluginId: string): BridgePart[] | { r
     case "sensor": {
       const parts: BridgePart[] = [];
       if (has(d, "temperature")) parts.push({ key, kind: "temperature_sensor" });
-      if (has(d, "humidity")) parts.push({ key: partKey(d.device_id, "_rh"), kind: "humidity_sensor" });
+      if (has(d, "humidity")) parts.push({ key: partKey(keyId, "_rh"), kind: "humidity_sensor" });
       return parts.length ? parts : { reason: "It reports no temperature or humidity." };
     }
     default:

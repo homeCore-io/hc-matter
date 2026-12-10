@@ -15,9 +15,12 @@ export interface HomeEvents {
   /** Added, or its name, room, type or security changed. */
   onDevice(device: HomeDevice): void;
   onRemoved(deviceId: string): void;
+  /** TRANSITION(plugin-identity): homeCore moved a device to a new id. */
+  onRenamed(from: string, to: string): void;
 }
 
-const TYPES = ["device_state_changed", "device_availability_changed", "device_added", "device_metadata_changed", "device_removed"];
+// TRANSITION(plugin-identity): device_renamed goes with core's device renames.
+const TYPES = ["device_state_changed", "device_availability_changed", "device_added", "device_metadata_changed", "device_removed", "device_renamed"];
 
 export class HomeLink {
   private ws: WebSocket | null = null;
@@ -96,7 +99,29 @@ export class HomeLink {
       case "device_removed":
         if (typeof e.device_id === "string") this.events.onRemoved(e.device_id);
         break;
+      // TRANSITION(plugin-identity): goes with core's device renames.
+      case "device_renamed":
+        if (typeof e.from === "string" && typeof e.to === "string") this.events.onRenamed(e.from, e.to);
+        break;
     }
+  }
+
+  /**
+   * TRANSITION(plugin-identity): every rename homeCore has made (`from` the
+   * old id, `to` where it is now), for choices kept while this plugin was
+   * stopped or older. Goes with core's device renames.
+   */
+  async renamed(): Promise<{ from: string; to: string }[]> {
+    if (!this.access) return [];
+    const res = await fetch(`${this.access.url}/devices/renamed`, {
+      headers: { Authorization: `Bearer ${this.access.key}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error(`homeCore answered ${res.status}`);
+    const list = (await res.json()) as unknown;
+    return Array.isArray(list)
+      ? list.filter((r): r is { from: string; to: string } => typeof r?.from === "string" && typeof r?.to === "string")
+      : [];
   }
 
   /** Command a device, as the other app asked. */

@@ -9,7 +9,7 @@
 
 import { AlertAction, AlertActionTarget, AlertSeverity, PluginAlert, PluginAlertKind } from "homecore-plugin-sdk";
 import { Attr, Cluster } from "./clusters.js";
-import { devicesOf, nodeIdOf, type NodeData } from "./devices.js";
+import { devicesOf, nodeIdOf, type IdFor, type NodeData } from "./devices.js";
 
 export const FIRMWARE_ALERT = new PluginAlertKind("firmware_update", "Firmware update available", {
   description: "A newer firmware is published for a Matter device. Its button installs it.",
@@ -43,11 +43,11 @@ export function runningVersion(node: NodeData): number | null {
  * Where a node's alert goes and what it says, or null when there is nothing
  * to say: no update, the node already runs it, or the node has no device.
  */
-export function firmwareAlert(node: NodeData, found: FoundUpdate | null): { deviceId: string; alert: PluginAlert } | null {
+export function firmwareAlert(node: NodeData, found: FoundUpdate | null, idFor: IdFor): { deviceId: string; alert: PluginAlert } | null {
   if (!found) return null;
   const running = runningVersion(node);
   if (running !== null && running >= found.version) return null;
-  const device = devicesOf(node)[0];
+  const device = devicesOf(node, idFor)[0];
   if (!device) return null;
   const nodeId = nodeIdOf(node);
   const name = nodeName(node);

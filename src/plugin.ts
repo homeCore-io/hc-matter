@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Config } from "./config.js";
 import { Cluster } from "./clusters.js";
-import { availableOf, buttonPatches, commandFor, devicesOf, devicesTouchedBy, nodeIdOf, stateOf, type Device, type MatterOp, type NodeData } from "./devices.js";
+import { availableOf, buttonPatches, commandFor, devicesOf, devicesTouchedBy, nodeIdOf, stateOf, type Device, type IdFor, type MatterOp, type NodeData } from "./devices.js";
 import { MatterLink, nodeDataOf, parseNodeId } from "./link.js";
 import { ACTIONS, SHARE_WINDOW_SECS, ownFabricIndex, summarize, summarizeFabrics } from "./admin.js";
 import { FIRMWARE_ALERT, FirmwareWatch, firmwareAlert, type FoundUpdate } from "./firmware.js";
@@ -28,6 +28,8 @@ const LEVEL_RANK: Record<string, number> = { trace: 0, debug: 1, info: 2, warn: 
 
 export class MatterPlugin extends PluginBase {
   private readonly nodes = new Map<string, NodeData>();
+  /** A device's homeCore id from its local id: `matter.<local>` (the instance, for a second install). */
+  private readonly idFor: IdFor = (local) => this.deviceId(local);
   private readonly devices = new Map<string, Device>();
   /** What each device last published, to send only what changed. */
   private readonly published = new Map<string, Record<string, unknown>>();
@@ -174,7 +176,7 @@ export class MatterPlugin extends PluginBase {
   /** Register what a node has now; returns its device ids. */
   private syncNode(node: NodeData): string[] {
     const nodeId = nodeIdOf(node);
-    const fresh = devicesOf(node);
+    const fresh = devicesOf(node, this.idFor);
     const ids = new Set(fresh.map((d) => d.id));
     for (const [id, d] of this.devices) if (d.nodeId === nodeId && !ids.has(id)) this.forget(id);
     for (const d of fresh) {
@@ -196,7 +198,7 @@ export class MatterPlugin extends PluginBase {
     const node = this.nodes.get(d.nodeId);
     if (!node) return;
     if (register) {
-      this.registerDeviceFull(d.id, d.name, { deviceType: d.kind });
+      this.registerDeviceFull(d.id, d.name, { deviceType: d.kind, previousId: d.previousId });
       this.registerDeviceSchema(d.id, d.schema);
       this.published.delete(d.id);
       this.availability.delete(d.id);
@@ -360,7 +362,7 @@ export class MatterPlugin extends PluginBase {
     if (action === "backup" && ctx) return this.backup(ctx, caller);
     if (action === "restore_backup") return this.restore(String(params.file_path ?? ""), caller);
     if (action === "remove_node") return this.removeNode(String(params.node_id ?? ""), caller);
-    if (action === "nodes") return { nodes: [...this.nodes.values()].map(summarize) };
+    if (action === "nodes") return { nodes: [...this.nodes.values()].map((n) => summarize(n, this.idFor)) };
     const bridged = await this.bridge.action(action, params, caller?.username ?? "someone");
     if (bridged !== undefined) return bridged;
     if (action === "server_status") return this.serverStatus();
@@ -462,7 +464,7 @@ export class MatterPlugin extends PluginBase {
   private refreshFirmwareAlert(nodeId: string): void {
     if (!this.mqttUp) return;
     const node = this.nodes.get(nodeId);
-    const said = node ? firmwareAlert(node, this.updates.get(nodeId) ?? null) : null;
+    const said = node ? firmwareAlert(node, this.updates.get(nodeId) ?? null, this.idFor) : null;
     if (!said) this.updates.delete(nodeId);
     const before = this.alertedOn.get(nodeId);
     if (before && before !== said?.deviceId) this.setAlerts(before, []);
@@ -580,7 +582,7 @@ export class MatterPlugin extends PluginBase {
       const nodeId = String(node.node_id);
       ctx.progress({ percent: 90, message: "Paired; reading what it is" });
       const data = this.nodes.get(nodeId) ?? nodeDataOf(node);
-      const devices = devicesOf(data);
+      const devices = devicesOf(data, this.idFor);
       for (const d of devices) ctx.itemAdd({ id: d.id, name: d.name, type: d.kind });
       ctx.complete({
         node_id: nodeId,

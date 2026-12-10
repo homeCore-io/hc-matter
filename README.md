@@ -126,6 +126,8 @@ occupancy, temperature, humidity, leak and light sensors.
   and the other app is shown homeCore's state again within a second.
 - **Reset** unpairs the bridge from every app and gives it a new code; what it
   shares stays chosen. Updates keep its pairing.
+- A shared device homeCore gives a new id (as v0.3.0 did) stays shared, and
+  stays the same device in the other app, with its room and automations.
 
 It runs in the plugin, on UDP port 5541 (the controller has 5540), and keeps
 its pairing in `data/bridge/` and its choices in `data/bridge.json`. Its
@@ -159,10 +161,13 @@ Each Matter endpoint that has a device type becomes one homeCore device. Its id
 comes from the device's own Matter unique id, not the number this controller
 gave it, so a device paired again (after a reset, or a lost fabric) comes back
 as the same homeCore device, with its name, room, history and automations:
-`matter_<node uid>_<endpoint>`, or `matter_<node uid>_<bridged uid>` behind a
+`matter.<node uid>_<endpoint>`, or `matter.<node uid>_<bridged uid>` behind a
 bridge (the uids hashed). A device that gives no unique id (optional before
-Matter 1.2) is `matter_n<node>_<endpoint>`. Devices behind a Matter bridge (a Hue bridge, an
-IKEA hub) each become their own device. A device's name is its bridged name, or
+Matter 1.2) is `matter.n<node>_<endpoint>`. `matter` is the plugin's instance;
+a second install has its own. Before homeCore 0.3.0 the ids were `matter_…`;
+each device moves to its new id, with its rules and history, the first time
+this version starts. Devices behind a Matter bridge (a Hue bridge, an IKEA hub)
+each become their own device. A device's name is its bridged name, or
 else the node's. When two endpoints share a name, what each one is gets added,
 as in "Hall Climate temperature". Rename and place devices in homeCore.
 

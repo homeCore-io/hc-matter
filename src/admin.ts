@@ -6,7 +6,7 @@
 
 import { Action, Concurrency, RequiresRole } from "homecore-plugin-sdk";
 import { Attr, Cluster } from "./clusters.js";
-import { availableOf, devicesOf, nodeIdOf, type NodeData } from "./devices.js";
+import { availableOf, devicesOf, nodeIdOf, type IdFor, type NodeData } from "./devices.js";
 
 const PAIR_TIMEOUT_MS = 5 * 60_000;
 /** How long a shared device stays open to another app; Matter allows 15 minutes at most. */
@@ -170,9 +170,9 @@ export interface NodeSummary {
 }
 
 /** What the screen lists for one node. */
-export function summarize(node: NodeData): NodeSummary {
+export function summarize(node: NodeData, idFor: IdFor): NodeSummary {
   const B = Attr.BasicInformation;
-  const devices = devicesOf(node);
+  const devices = devicesOf(node, idFor);
   // The requestor is on whichever endpoint carries cluster 42, usually 0.
   const otaKey = Object.keys(node.attributes).find((k) => /^\d+\/42\/2$/.test(k));
   const state = otaKey ? node.attributes[otaKey] : undefined;

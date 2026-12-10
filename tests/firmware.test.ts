@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { devicesOf, type NodeData } from "../src/devices.js";
+import { devicesOf as devicesFor, type NodeData } from "../src/devices.js";
 import { FIRMWARE_ALERT, FirmwareWatch, firmwareAlert, runningVersion } from "../src/firmware.js";
 
 const fixture = (): NodeData => JSON.parse(readFileSync(new URL("./fixtures/standin-node.json", import.meta.url), "utf8"));
+const idFor = (local: string) => `matter.${local}`;
+const devicesOf = (n: NodeData) => devicesFor(n, idFor);
 const json = (v: unknown) => JSON.parse(JSON.stringify(v));
 
 describe("a firmware update, as an alert", () => {
@@ -14,7 +16,7 @@ describe("a firmware update, as an alert", () => {
   it("goes on the node's first device, names the node, and its button installs that version", () => {
     const node = fixture();
     expect(runningVersion(node)).toBe(0);
-    const said = firmwareAlert(node, { version: 3, version_string: "1.3.0" })!;
+    const said = firmwareAlert(node, { version: 3, version_string: "1.3.0" }, idFor)!;
     expect(said.deviceId).toBe(devicesOf(node)[0].id);
     expect(json(said.alert)).toMatchObject({
       topic: "firmware_update",
@@ -26,9 +28,9 @@ describe("a firmware update, as an alert", () => {
 
   it("says nothing when there is no update, or the node already runs it", () => {
     const node = fixture();
-    expect(firmwareAlert(node, null)).toBeNull();
+    expect(firmwareAlert(node, null, idFor)).toBeNull();
     node.attributes["0/40/9"] = 3;
-    expect(firmwareAlert(node, { version: 3, version_string: "1.3.0" })).toBeNull();
+    expect(firmwareAlert(node, { version: 3, version_string: "1.3.0" }, idFor)).toBeNull();
   });
 });
 

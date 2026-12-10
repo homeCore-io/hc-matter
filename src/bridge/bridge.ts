@@ -337,6 +337,19 @@ export class MatterBridge {
     }
   }
 
+  /**
+   * TRANSITION(plugin-identity): homeCore renamed a shared device. Its parts
+   * stay as they are (same endpoints, same keys); only the id it is
+   * commanded and followed by changes. Goes with core's device renames.
+   */
+  rekey(from: string, to: string): void {
+    const s = this.shared.get(from);
+    if (!s || this.shared.has(to)) return;
+    this.shared.delete(from);
+    s.device = { ...s.device, device_id: to };
+    this.shared.set(to, s);
+  }
+
   isShared(deviceId: string): boolean {
     return this.shared.has(deviceId);
   }

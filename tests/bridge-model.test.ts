@@ -117,6 +117,22 @@ describe("the bridge's own choices", () => {
     expect(b.get().passcode).not.toBe(code);
     expect(JSON.parse(readFileSync(path, "utf8")).devices).toEqual({ x: {} });
   });
+  // TRANSITION(plugin-identity): goes with core's device renames.
+  it("keeps a renamed device shared, with the part keys the other app knows", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hcm-"));
+    const store = new BridgeStore(join(dir, "bridge.json"));
+    store.share("hue_lamp", true);
+    expect(store.rename("hue_lamp", "hue.lamp")).toBe(true);
+    expect(store.get().devices).toEqual({ "hue.lamp": { security_confirmed: true, key_id: "hue_lamp" } });
+    // Said twice (the event, then the list at the next start): once is enough.
+    expect(store.rename("hue_lamp", "hue.lamp")).toBe(false);
+    // Sharing it again (confirming security) keeps where its keys came from.
+    store.share("hue.lamp", false);
+    expect(store.get().devices["hue.lamp"]).toEqual({ key_id: "hue_lamp" });
+    const lamp = dev("light", { on: true }, { device_id: "hue.lamp" });
+    expect(partsFor(lamp, "plugin.matter", "hue_lamp")).toEqual(partsFor({ ...lamp, device_id: "hue_lamp" }, "plugin.matter"));
+  });
+
   it("never picks a passcode Matter forbids", () => {
     const seq = [12345678, 11111111, 4242];
     expect(newPasscode(() => seq.shift()!)).toBe(4242);

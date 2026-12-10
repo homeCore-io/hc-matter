@@ -4,10 +4,11 @@ import { ACTIONS, ownFabricIndex, summarize, summarizeFabrics } from "../src/adm
 import type { NodeData } from "../src/devices.js";
 
 const fixture = (): NodeData => JSON.parse(readFileSync(new URL("./fixtures/standin-node.json", import.meta.url), "utf8"));
+const idFor = (local: string) => `matter.${local}`;
 
 describe("a node, as the screen lists it", () => {
   it("says what it is, whether it answers, and its devices", () => {
-    const s = summarize(fixture());
+    const s = summarize(fixture(), idFor);
     expect(s).toMatchObject({
       node_id: "1", name: "Stand-in bridge", vendor: "homeCore stand-in", product: "Stand-in bridge",
       serial_number: "standin-0001", available: true, is_bridge: true, update_state: null,
@@ -20,7 +21,7 @@ describe("a node, as the screen lists it", () => {
     const n = fixture();
     n.attributes["0/42/2"] = 4;
     n.attributes["0/42/3"] = 37;
-    expect(summarize(n)).toMatchObject({ update_state: "downloading", update_percent: 37 });
+    expect(summarize(n, idFor)).toMatchObject({ update_state: "downloading", update_percent: 37 });
   });
 });
 
