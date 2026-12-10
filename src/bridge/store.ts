@@ -8,10 +8,22 @@ import { dirname } from "node:path";
 
 export interface BridgeChoices {
   enabled: boolean;
-  /** Shared devices, by homeCore id; `security_confirmed` once someone accepted the warning. */
-  devices: Record<string, { security_confirmed?: boolean }>;
+  /** Shared devices, by homeCore id. */
+  devices: Record<string, SharedChoice>;
   passcode: number;
   discriminator: number;
+}
+
+export interface SharedChoice {
+  /** Once someone accepted the warning for a device that can be unlocked or opened. */
+  security_confirmed?: boolean;
+  /**
+   * The id its bridge parts were named from, when that is not its id now: it
+   * was renamed. The other app knows a part by its key (and the UniqueID made
+   * from it), so a new key would be a new device there, without its room,
+   * scenes or automations.
+   */
+  key_id?: string;
 }
 
 /** Passcodes Matter forbids (§ 5.1.7.1): all one digit, and the two runs. */
@@ -68,8 +80,23 @@ export class BridgeStore {
   }
 
   share(deviceId: string, securityConfirmed: boolean): void {
-    this.choices.devices[deviceId] = securityConfirmed ? { security_confirmed: true } : {};
+    const keyId = this.choices.devices[deviceId]?.key_id;
+    this.choices.devices[deviceId] = { ...(securityConfirmed ? { security_confirmed: true } : {}), ...(keyId ? { key_id: keyId } : {}) };
     this.save();
+  }
+
+  /**
+   * TRANSITION(plugin-identity): a shared device homeCore renamed (`hue_abc`
+   * → `hue.abc`) stays shared under its new id, its parts keeping their keys.
+   * True when something moved. Goes with core's device renames.
+   */
+  rename(from: string, to: string): boolean {
+    const choice = this.choices.devices[from];
+    if (!choice || from === to || this.choices.devices[to]) return false;
+    this.choices.devices[to] = { ...choice, key_id: choice.key_id ?? from };
+    delete this.choices.devices[from];
+    this.save();
+    return true;
   }
 
   unshare(deviceId: string): void {
