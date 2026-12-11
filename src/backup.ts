@@ -49,17 +49,25 @@ function walk(dir: string, out: string[]): void {
   }
 }
 
+/**
+ * Where each root is on disk. The controller's is `storage_dir`, which need
+ * not be called `matter-server`; in a backup it always is.
+ */
+function onDisk(dataDir: string, root: string, storageDir: string): string {
+  return root === "matter-server" ? storageDir : join(dataDir, root);
+}
+
 /** The files a backup of `dataDir` holds, by path under it. */
-export function collect(dataDir: string): Record<string, Buffer> {
+export function collect(dataDir: string, storageDir = join(dataDir, "matter-server")): Record<string, Buffer> {
   const out: Record<string, Buffer> = {};
   for (const root of ROOTS) {
-    const at = join(dataDir, root);
+    const at = onDisk(dataDir, root, storageDir);
     if (!existsSync(at)) continue;
     const files: string[] = [];
     if (statSync(at).isDirectory()) walk(at, files);
     else files.push(at);
     for (const f of files) {
-      const rel = relative(dataDir, f).split(sep).join("/");
+      const rel = [root, ...relative(at, f).split(sep)].filter(Boolean).join("/");
       if (allowedPath(rel)) out[rel] = readFileSync(f);
     }
   }
@@ -102,15 +110,16 @@ export function unpack(file: Buffer): { backup: Backup; files: Record<string, Bu
  * Put a backup's files in place, after moving what is there now aside (to
  * `before-restore-<time>/`, never deleted here). Returns where the old data went.
  */
-export function apply(dataDir: string, files: Record<string, Buffer>, now = new Date()): string {
+export function apply(dataDir: string, files: Record<string, Buffer>, now = new Date(), storageDir = join(dataDir, "matter-server")): string {
   const aside = join(dataDir, `before-restore-${now.toISOString().replace(/[:.]/g, "-")}`);
   mkdirSync(aside, { recursive: true, mode: 0o700 });
   for (const root of ROOTS) {
-    const at = join(dataDir, root);
+    const at = onDisk(dataDir, root, storageDir);
     if (existsSync(at)) renameSync(at, join(aside, root));
   }
   for (const [p, data] of Object.entries(files)) {
-    const to = join(dataDir, ...p.split("/"));
+    const [root, ...rest] = p.split("/");
+    const to = join(onDisk(dataDir, root, storageDir), ...rest);
     mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
     writeFileSync(to, data, { mode: 0o600 });
   }

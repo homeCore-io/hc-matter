@@ -516,7 +516,7 @@ export class MatterPlugin extends PluginBase {
         return ctx.error("The Matter server didn't pause in time, so no backup was made. Try again.");
       }
       ctx.progress({ percent: 25, message: "Copying the pairings" });
-      file = pack(collect(this.dataDir), this.version);
+      file = pack(collect(this.dataDir, this.config.matter.storageDir), this.version);
     } finally {
       this.resumeMatter();
     }
@@ -541,7 +541,7 @@ export class MatterPlugin extends PluginBase {
       this.resumeMatter();
       throw new Error("The Matter server didn't pause in time, so nothing was restored. Try again.");
     }
-    const aside = apply(this.dataDir, files);
+    const aside = apply(this.dataDir, files, new Date(), this.config.matter.storageDir);
     this.log("warn", `Matter pairings restored from a backup of ${backup.created} by ${caller?.username ?? "someone"}; the previous ones are in ${aside}. Restarting.`);
     // Start afresh on what was restored: the runtime starts the plugin again.
     setTimeout(() => process.exit(0), 1500).unref();

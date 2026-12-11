@@ -66,6 +66,19 @@ describe("a backup", () => {
     expect(aside).toMatch(/before-restore-2026-11-26T01-02-03-000Z$/);
   });
 
+  it("is restored into storage_dir when that is not data/matter-server", () => {
+    const files = collect(dataDir());
+    const to = mkdtempSync(join(tmpdir(), "hcm-restore-"));
+    const fabric = join(to, "fabric");
+    mkdirSync(fabric);
+    writeFileSync(join(fabric, "old"), "old");
+    const aside = apply(to, files, new Date("2026-11-26T01:02:03Z"), fabric);
+    expect(readFileSync(join(fabric, "server-1-fff1/snapshot.json.gz"), "utf8")).toBe("fabric");
+    expect(existsSync(join(to, "matter-server"))).toBe(false);
+    expect(readFileSync(join(aside, "matter-server", "old"), "utf8")).toBe("old");
+    expect(Object.keys(collect(to, fabric))).toContain("matter-server/server-1-fff1/snapshot.json.gz");
+  });
+
   it("travels in pieces the broker takes, and remembers when it was made", () => {
     const big = Buffer.alloc(300 * 1024, 7);
     const ps = pieces(big);

@@ -1,10 +1,11 @@
 // The plugin around the mapping: commands and what it says about them, with
 // matter-server and the broker faked. Nothing here starts a process or opens a
 // socket.
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { unpack } from "../src/backup.js";
 import { parseConfig } from "../src/config.js";
 import type { NodeData } from "../src/devices.js";
 import { MatterPlugin } from "../src/plugin.js";
@@ -15,9 +16,9 @@ const fixture = (): NodeData => JSON.parse(readFileSync(new URL("./fixtures/stan
 type Published = { kind: string; id: string; body: unknown };
 
 /** A plugin with the stand-in's node, a fake matter-server client and a recording broker. */
-function harness(client: Record<string, unknown> | null = {}) {
+function harness(client: Record<string, unknown> | null = {}, matter = "") {
   const dir = mkdtempSync(join(tmpdir(), "hc-matter-plugin-"));
-  const config = parseConfig("[matter]\nfirmware_updates = false\n", join(dir, "config.toml"));
+  const config = parseConfig(`[matter]\nfirmware_updates = false\n${matter}`, join(dir, "config.toml"));
   const plugin = new MatterPlugin(config, "0.0.0-test") as any;
   const published: Published[] = [];
   const record = (kind: string) => (id: string, body?: unknown, ...rest: unknown[]) => published.push({ kind, id, body: rest.length ? [body, ...rest] : body });
@@ -35,7 +36,7 @@ function harness(client: Record<string, unknown> | null = {}) {
   plugin.onNodes([fixture()]);
   const id = (name: string) => [...plugin.devices.values()].find((d: any) => d.name === name).id as string;
   const results = () => published.filter((p) => p.kind === "cmd/result");
-  return { plugin, published, id, results };
+  return { plugin, published, id, results, dir, config };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -66,5 +67,35 @@ describe("command results", () => {
     await settle();
     expect(deviceCommand).toHaveBeenCalledOnce();
     expect(h.results()).toEqual([{ kind: "cmd/result", id: h.id("Sink Leak"), body: { ok: true } }]);
+  });
+});
+
+/** A streaming action's context that keeps what it is told. */
+function streamCtx() {
+  const events: { kind: string; data: any }[] = [];
+  const ctx = {
+    caller: null,
+    progress: (data: any) => events.push({ kind: "progress", data }),
+    itemAdd: (data: any) => events.push({ kind: "item", data }),
+    complete: (data: any) => events.push({ kind: "complete", data }),
+    error: (data: any) => events.push({ kind: "error", data }),
+    isCanceled: () => false,
+  };
+  return { ctx, events };
+}
+
+describe("backups", () => {
+  it("hold the controller's pairings when storage_dir puts them somewhere of its own", async () => {
+    const h = harness({ disconnect: () => {} }, 'storage_dir = "fabric"\n');
+    // Started again after the copy: not in a test.
+    h.plugin.server.resume = () => {};
+    mkdirSync(join(h.config.matter.storageDir, "server-1"), { recursive: true });
+    writeFileSync(join(h.config.matter.storageDir, "server-1", "snapshot.json.gz"), "fabric");
+    const { ctx, events } = streamCtx();
+    await h.plugin.backup(ctx);
+    expect(events.find((e) => e.kind === "error")).toBeUndefined();
+    const file = Buffer.from(events.filter((e) => e.data?.data?.piece !== undefined).map((e) => e.data.data.piece).join(""), "base64");
+    // What restore_backup would take back.
+    expect(Object.keys(unpack(file).files)).toContain("matter-server/server-1/snapshot.json.gz");
   });
 });
