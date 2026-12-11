@@ -181,6 +181,8 @@ export class MatterBridge {
     private readonly code: { passcode: number; discriminator: number },
     private readonly log: Log,
     private readonly send: (deviceId: string, body: Record<string, unknown>) => Promise<void>,
+    /** Settable: a second copy of the plugin (another fabric) needs another. */
+    private readonly port: number = BRIDGE_PORT,
   ) {}
 
   get running(): boolean {
@@ -205,7 +207,7 @@ export class MatterBridge {
     Logger.level = "warn";
     const node = await ServerNode.create({
       id: "homecore-bridge",
-      network: { port: BRIDGE_PORT },
+      network: { port: this.port },
       commissioning: { passcode: this.code.passcode, discriminator: this.code.discriminator },
       productDescription: { name: "homeCore", deviceType: AggregatorEndpoint.deviceType },
       basicInformation: {
@@ -233,7 +235,7 @@ export class MatterBridge {
       await node.start();
       // Only now is it running: a failed start leaves nothing half-made.
       this.node = node;
-      this.log("info", `bridge: running on port ${BRIDGE_PORT}, ${this.shared.size} device(s) shared`);
+      this.log("info", `bridge: running on port ${this.port}, ${this.shared.size} device(s) shared`);
     } catch (e) {
       this.aggregator = null;
       for (const s of this.shared.values()) {

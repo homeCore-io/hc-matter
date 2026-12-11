@@ -38,6 +38,8 @@ export interface MatterSettings {
   dclOffline: boolean;
   threadDiagnostics: boolean;
   firmwareUpdates: boolean;
+  /** The port the bridge (homeCore's devices in other apps) listens on. */
+  bridgePort: number;
 }
 
 export interface Config {
@@ -55,15 +57,22 @@ export function dataDirFor(configPath: string, pluginId: string): string {
   const versionDir = dirname(resolve(configPath));
   const pluginDir = dirname(versionDir);
   if (basename(pluginDir) === pluginId && basename(versionDir)) return join(pluginDir, "data");
-  return join(versionDir, "data");
+  // Beside a config other plugins' configs share a folder with: a second
+  // copy of this plugin (`plugin.matter-2`, another fabric) keeps its own.
+  return join(versionDir, pluginId === PLUGIN_ID ? "data" : `data-${instanceOf(pluginId)}`);
 }
+
+/** `plugin.matter-2` → `matter-2`. */
+const instanceOf = (pluginId: string) => pluginId.replace(/^plugin\./, "");
 
 /** A unix socket path must fit in sun_path (108 bytes, less on some systems). */
 const MAX_SOCKET = 100;
 
-export function socketPathFor(dataDir: string): string {
+export function socketPathFor(dataDir: string, pluginId: string = PLUGIN_ID): string {
   const p = join(dataDir, "matter-server.sock");
-  return Buffer.byteLength(p) <= MAX_SOCKET ? p : join(tmpdir(), `hc-matter-${process.getuid?.() ?? 0}.sock`);
+  if (Buffer.byteLength(p) <= MAX_SOCKET) return p;
+  const copy = pluginId === PLUGIN_ID ? "" : `-${instanceOf(pluginId)}`;
+  return join(tmpdir(), `hc-matter${copy}-${process.getuid?.() ?? 0}.sock`);
 }
 
 const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
@@ -77,6 +86,12 @@ function str(v: unknown, name: string, fallback: string): string {
 function flag(v: unknown, name: string, fallback: boolean): boolean {
   if (v === undefined) return fallback;
   if (typeof v !== "boolean") throw new Error(`[matter] ${name} must be true or false`);
+  return v;
+}
+
+function port(v: unknown, name: string, fallback: number): number {
+  if (v === undefined) return fallback;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 65535) throw new Error(`[matter] ${name} must be a port, 1 to 65535`);
   return v;
 }
 
@@ -104,7 +119,7 @@ export function parseConfig(text: string, path: string): Config {
     },
     matter: {
       storageDir,
-      socketPath: socketPathFor(dirname(storageDir)),
+      socketPath: socketPathFor(dirname(storageDir), pluginId),
       fabricLabel,
       serverLogLevel: level as MatterSettings["serverLogLevel"],
       primaryInterface: str(m.primary_interface, "primary_interface", "") || null,
@@ -112,6 +127,7 @@ export function parseConfig(text: string, path: string): Config {
       dclOffline: flag(m.dcl_offline, "dcl_offline", false),
       threadDiagnostics: flag(m.thread_diagnostics, "thread_diagnostics", true),
       firmwareUpdates: flag(m.firmware_updates, "firmware_updates", true),
+      bridgePort: port(m.bridge_port, "bridge_port", 5541),
     },
   };
 }
