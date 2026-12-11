@@ -56,7 +56,8 @@ export class MatterPlugin extends PluginBase {
       password: config.homecore.password,
     });
     const log: Log = (level, message) => this.log(level, message);
-    this.bridge = new BridgeService(dirname(config.matter.storageDir), config.homecore.pluginId, log, () => this.refreshNotices());
+    this.bridge = new BridgeService(dirname(config.matter.storageDir), config.homecore.pluginId, log, () => this.refreshNotices(),
+      config.matter.bridgePort);
     this.server = new MatterServerProcess(config.matter, log, {
       onReady: () => {
         this.serverProblem = null;
@@ -307,7 +308,7 @@ export class MatterPlugin extends PluginBase {
     }
     if (this.bridge?.problem) {
       notices.push(PluginNotice.error("bridge_failing", this.bridge.problem, {
-        remedy: "Check the plugin's log. Port 5541 must be free on the runtime's host; turning the bridge off and on again retries.",
+        remedy: `Check the plugin's log. Port ${this.config.matter.bridgePort} must be free on the runtime's host: another program, or another copy of this plugin, may have it; choose another Bridge port in Settings. Turning the bridge off and on again retries.`,
       }));
     }
     if (this.config.matter.allowTestDevices) {

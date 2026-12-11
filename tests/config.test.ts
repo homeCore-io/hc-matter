@@ -23,6 +23,19 @@ describe("config", () => {
     expect(socketPathFor(deep).length).toBeLessThan(100);
   });
 
+  it("gives a second copy (another fabric) its own data, socket and settable bridge port", () => {
+    // Under a runtime its folder is its own already.
+    expect(dataDirFor("/rt/plugins/plugin.matter-2/0.2.0/config.toml", "plugin.matter-2")).toBe("/rt/plugins/plugin.matter-2/data");
+    // Beside a config other plugins share a folder with, not the first's.
+    expect(dataDirFor("/hc/config/plugins/plugin.matter-2.toml", "plugin.matter-2")).toBe("/hc/config/plugins/data-matter-2");
+    const deep = `/${"d".repeat(120)}`;
+    expect(socketPathFor(deep, "plugin.matter-2")).not.toBe(socketPathFor(deep));
+    const second = HC.replace('"plugin.matter"', '"plugin.matter-2"');
+    expect(parseConfig(second, runtimePath).matter.bridgePort).toBe(5541);
+    expect(parseConfig(`${second}[matter]\nbridge_port = 5542\n`, runtimePath).matter.bridgePort).toBe(5542);
+    expect(() => parseConfig(`${HC}[matter]\nbridge_port = 70000\n`, runtimePath)).toThrow(/port/);
+  });
+
   it("defaults to what a house wants: production certificates only, Thread diagnostics and updates on", () => {
     const m = parseConfig(HC, runtimePath).matter;
     expect(m).toMatchObject({ allowTestDevices: false, dclOffline: false, threadDiagnostics: true, firmwareUpdates: true, fabricLabel: "homeCore" });

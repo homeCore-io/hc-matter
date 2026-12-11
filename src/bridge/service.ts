@@ -121,6 +121,8 @@ export class BridgeService {
     private readonly log: Log,
     /** Something the plugin's notices show changed. */
     private readonly changed: () => void = () => {},
+    /** The port the bridge listens on (`[matter] bridge_port`). */
+    readonly port = 5541,
   ) {
     this.store = new BridgeStore(`${dataDir}/bridge.json`, (msg) => log("warn", `bridge: ${msg}`));
     this.home = new HomeLink(log, {
@@ -199,7 +201,7 @@ export class BridgeService {
         const { MatterBridge } = await import("./bridge.js");
         const c = this.store.get();
         this.bridge = new MatterBridge(`${this.dataDir}/bridge`, { passcode: c.passcode, discriminator: c.discriminator }, this.log,
-          (id, body) => this.home.command(id, body));
+          (id, body) => this.home.command(id, body), this.port);
       }
       await this.bridge.start();
       this.problem = null;

@@ -24,6 +24,7 @@ export const CONFIG_SCHEMA = {
         dcl_offline: { type: "boolean", default: false },
         thread_diagnostics: { type: "boolean", default: true },
         firmware_updates: { type: "boolean", default: true },
+        bridge_port: { type: "integer", minimum: 1, maximum: 65535, default: 5541 },
         storage_dir: { type: "string", default: "" },
       },
     },
@@ -64,6 +65,10 @@ export const CONFIG_DESCRIPTOR = {
         {
           key: "matter.dcl_offline", kind: "toggle", label: "Certificates offline", default: false,
           help: "Never look device certificates up online; use only those bundled and already stored.",
+        },
+        {
+          key: "matter.bridge_port", kind: "port", label: "Bridge port", default: 5541,
+          help: "The port the bridge (homeCore's devices in other Matter apps) listens on. Only when another program, or another copy of this plugin, has 5541.",
         },
       ],
     },
