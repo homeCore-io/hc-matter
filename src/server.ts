@@ -131,8 +131,11 @@ export class MatterServerProcess {
     };
     createInterface({ input: child.stdout! }).on("line", onLine);
     createInterface({ input: child.stderr! }).on("line", onLine);
-    child.on("error", (e) => this.log("error", `could not start matter-server: ${e.message}`));
-    child.on("exit", (code, signal) => {
+    let gone = false;
+    const exited = (code: number | null, signal: string | null) => {
+      if (gone) return;
+      gone = true;
+      clearInterval(watch);
       this.child = null;
       if (this.stopping) return;
       const ranFor = Date.now() - started;
@@ -146,7 +149,17 @@ export class MatterServerProcess {
       this.log("warn", `matter-server exited (${signal ?? `code ${code}`}); restarting in ${Math.round(this.backoff / 1000)}s`);
       this.restartTimer = setTimeout(() => this.start(), this.backoff);
       this.backoff = Math.min(MAX_BACKOFF_MS, this.backoff * 2);
+    };
+    child.on("error", (e) => {
+      this.log("error", `could not start matter-server: ${e.message}`);
+      // Never started (the interpreter gone, no processes or files left):
+      // no "exit" follows, so nothing would restart it.
+      if (child.pid === undefined) {
+        this.tail.push(`could not start matter-server: ${e.message}`);
+        exited(null, null);
+      }
     });
+    child.on("exit", (code, signal) => exited(code, signal));
   }
 
   /**
