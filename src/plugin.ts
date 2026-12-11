@@ -141,7 +141,7 @@ export class MatterPlugin extends PluginBase {
     // onNodes skipped without MQTT happens now.
     if (this.synced) {
       this.reconcileDevices(new Set(this.devices.keys()));
-      for (const id of this.updates.keys()) this.refreshFirmwareAlert(id);
+      this.refreshFirmwareAlerts();
     }
     this.refreshNotices();
   }
@@ -169,7 +169,7 @@ export class MatterPlugin extends PluginBase {
     if (this.mqttUp) this.reconcileDevices(live);
     this.synced = true;
     if (this.config.matter.firmwareUpdates) this.firmware.start();
-    for (const id of this.updates.keys()) this.refreshFirmwareAlert(id);
+    this.refreshFirmwareAlerts();
     this.log("info", `${nodes.length} Matter node(s), ${live.size} device(s)`);
     this.refreshNotices();
   }
@@ -471,16 +471,29 @@ export class MatterPlugin extends PluginBase {
   private recordUpdate(nodeId: string, v: { software_version: number; software_version_string: string } | null): void {
     if (v) this.updates.set(nodeId, { version: v.software_version, version_string: v.software_version_string });
     else this.updates.delete(nodeId);
-    this.refreshFirmwareAlert(nodeId);
+    this.refreshFirmwareAlert(nodeId, true);
   }
 
-  /** Say what is known about a node's firmware: on its first device, or nowhere. */
-  private refreshFirmwareAlert(nodeId: string): void {
+  /** Every node's firmware alert; with checks off, none, whatever an earlier run raised. */
+  private refreshFirmwareAlerts(): void {
+    if (!this.config.matter.firmwareUpdates) {
+      for (const id of this.nodes.keys()) this.refreshFirmwareAlert(id, true);
+    } else {
+      for (const id of this.updates.keys()) this.refreshFirmwareAlert(id);
+    }
+  }
+
+  /**
+   * Say what is known about a node's firmware: on its first device, or nowhere.
+   * `sure`: nothing is to be said (a check found none, or checks are off), so
+   * an alert an earlier run left on its first device (the broker keeps it) goes.
+   */
+  private refreshFirmwareAlert(nodeId: string, sure = false): void {
     if (!this.mqttUp) return;
     const node = this.nodes.get(nodeId);
     const said = node ? firmwareAlert(node, this.updates.get(nodeId) ?? null, this.idFor) : null;
     if (!said) this.updates.delete(nodeId);
-    const before = this.alertedOn.get(nodeId);
+    const before = this.alertedOn.get(nodeId) ?? (sure && node ? devicesOf(node, this.idFor)[0]?.id : undefined);
     if (before && before !== said?.deviceId) this.setAlerts(before, []);
     if (said) {
       this.setAlerts(said.deviceId, [said.alert]);

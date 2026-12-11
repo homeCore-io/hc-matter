@@ -18,7 +18,8 @@ type Published = { kind: string; id: string; body: unknown };
 /** A plugin with the stand-in's node, a fake matter-server client and a recording broker. */
 function harness(client: Record<string, unknown> | null = {}, matter = "") {
   const dir = mkdtempSync(join(tmpdir(), "hc-matter-plugin-"));
-  const config = parseConfig(`[matter]\nfirmware_updates = false\n${matter}`, join(dir, "config.toml"));
+  const firmware = matter.includes("firmware_updates") ? "" : "firmware_updates = false\n";
+  const config = parseConfig(`[matter]\n${firmware}${matter}`, join(dir, "config.toml"));
   const plugin = new MatterPlugin(config, "0.0.0-test") as any;
   const published: Published[] = [];
   const record = (kind: string) => (id: string, body?: unknown, ...rest: unknown[]) => published.push({ kind, id, body: rest.length ? [body, ...rest] : body });
@@ -67,6 +68,25 @@ describe("command results", () => {
     await settle();
     expect(deviceCommand).toHaveBeenCalledOnce();
     expect(h.results()).toEqual([{ kind: "cmd/result", id: h.id("Sink Leak"), body: { ok: true } }]);
+  });
+});
+
+describe("firmware alerts", () => {
+  // The broker keeps a device's alerts (retained) across the plugin's
+  // restarts; the first device of the stand-in's node is where one would be.
+  const first = (h: ReturnType<typeof harness>) => h.id("Desk Lamp");
+  const cleared = (h: ReturnType<typeof harness>) => h.published.some((p) => p.kind === "setAlerts" && p.id === first(h) && Array.isArray(p.body) && p.body.length === 0);
+
+  it("clears one an earlier run raised once firmware updates are turned off, since its button can't work", () => {
+    expect(cleared(harness({}, "firmware_updates = false\n"))).toBe(true);
+  });
+
+  it("clears one an earlier run raised once a check finds no update (installed from another app)", () => {
+    const h = harness({}, "firmware_updates = true\n");
+    h.plugin.firmware.stop();
+    h.published.length = 0;
+    h.plugin.recordUpdate(String(fixture().node_id), null);
+    expect(cleared(h)).toBe(true);
   });
 });
 
