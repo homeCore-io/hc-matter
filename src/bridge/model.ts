@@ -65,7 +65,12 @@ const writable = (d: HomeDevice, attr: string) => d.schema?.attributes?.[attr]?.
 
 /** A key matter.js accepts as an endpoint id: lowercase letters, digits and underscores. */
 export function partKey(deviceId: string, suffix = ""): string {
-  return `hc_${deviceId.toLowerCase().replace(/[^a-z0-9]+/g, "_")}${suffix}`.slice(0, 60);
+  const base = `hc_${deviceId.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
+  const key = `${base}${suffix}`.slice(0, 60);
+  // A base of 60 or more lost the whole suffix, and the part had the main
+  // part's key; keep the suffix then. Every key that was distinct stays as it
+  // was: the other app knows a part by it.
+  return suffix && key === base.slice(0, 60) ? `${base.slice(0, 60 - suffix.length)}${suffix}` : key;
 }
 
 /** The name the house uses for it. */

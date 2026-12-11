@@ -33,6 +33,18 @@ describe("what a homeCore device can be", () => {
   it("keeps endpoint ids to what matter.js accepts", () => {
     expect(partKey("Hue.Light/Kitchen #2")).toBe("hc_hue_light_kitchen_2");
   });
+
+  it("gives a climate sensor with a long id two parts with different keys", () => {
+    // 60 characters as a key already: the humidity part's suffix was cut off,
+    // and two endpoints with one id can't both be on the bridge.
+    const id = "hue.001788fffe6841b3_019f9c7b-e17d-4bf0-86c6-30610690fd62";
+    const parts = partsFor({ ...dev("sensor", { temperature: 21, humidity: 40 }), device_id: id }, "x") as { key: string }[];
+    expect(parts).toHaveLength(2);
+    expect(parts[0].key).toBe(partKey(id));
+    expect(parts[1].key).not.toBe(parts[0].key);
+    expect(parts[1].key.length).toBeLessThanOrEqual(60);
+    expect(parts[1].key.endsWith("_rh")).toBe(true);
+  });
 });
 
 describe("what needs the security warning", () => {
