@@ -383,7 +383,8 @@ const lock: Trait = {
       jammed: ls === 0 || ds === 2,
     };
     if (v.features(Cluster.DoorLock) & Feature.DoorLock.DoorPositionSensor) {
-      s.open = ds === null ? null : ds === 0 || ds === 5 ? true : ds === 1 ? false : null;
+      // DoorOpen, DoorForcedOpen and DoorAjar are open; DoorClosed is closed.
+      s.open = ds === null ? null : ds === 0 || ds === 3 || ds === 5 ? true : ds === 1 ? false : null;
     }
     return s;
   },

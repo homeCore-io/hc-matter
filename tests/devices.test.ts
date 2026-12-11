@@ -349,6 +349,21 @@ describe("smoke and CO alarms, and air quality", () => {
   });
 });
 
+describe("a lock with a door sensor", () => {
+  const lock = (doorState: number): NodeData => ({
+    node_id: 12, available: true, is_bridge: false,
+    attributes: { "0/40/3": "Back door", "1/29/0": [{ "0": 0x000a, "1": 1 }], "1/29/1": [29, 257], "1/257/65532": 1 << 5, "1/257/0": 1, "1/257/3": doorState },
+  });
+
+  it("reads a door forced open as open", () => {
+    const [d] = devicesOf(lock(3));
+    expect(stateOf(lock(0), d)).toMatchObject({ open: true });
+    expect(stateOf(lock(1), d)).toMatchObject({ open: false });
+    expect(stateOf(lock(3), d)).toMatchObject({ open: true });
+    expect(stateOf(lock(5), d)).toMatchObject({ open: true });
+  });
+});
+
 describe("mounted controls", () => {
   const mounted = (type: number): NodeData => ({
     node_id: 11, available: true, is_bridge: false,
