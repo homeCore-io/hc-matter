@@ -319,11 +319,16 @@ export class MatterPlugin extends PluginBase {
 
   // ── Commands ───────────────────────────────────────────────────────────────
 
-  onCommand(deviceId: string, payload: Record<string, unknown>): void {
-    void this.command(deviceId, payload);
+  onCommand(deviceId: string, payload: Record<string, unknown>): Promise<void> {
+    // Returned: the SDK counts a command whose handling fails as dropped.
+    return this.command(deviceId, payload);
   }
 
   private async command(deviceId: string, payload: Record<string, unknown>): Promise<void> {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      this.log("warn", `${deviceId}: a command must be an object, not ${JSON.stringify(payload)}`);
+      return this.publishCommandResult(deviceId, false, { code: "invalid", message: "A command is an object: {\"on\": true} or {\"action\": …}." });
+    }
     const d = this.devices.get(deviceId);
     const node = d && this.nodes.get(d.nodeId);
     const client = this.link.client;

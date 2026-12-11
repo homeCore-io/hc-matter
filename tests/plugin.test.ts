@@ -27,7 +27,9 @@ function harness(client: Record<string, unknown> | null = {}, matter = "") {
     "registerDeviceFull", "registerDeviceSchema", "unregisterDevice", "setAlerts", "reconcileDevices"]) {
     plugin[m] = record(m);
   }
-  plugin.publishCommandResult = (id: string, ok: boolean, opts?: unknown) => published.push({ kind: "cmd/result", id, body: { ok, ...(opts as object) } });
+  plugin.publishCommandResult = (id: string, ok: boolean, opts?: unknown) => {
+    published.push({ kind: "cmd/result", id, body: { ok, ...(opts as object) } });
+  };
   plugin.forwardLog = () => {};
   plugin.notices = { set: () => {} };
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -47,6 +49,19 @@ describe("command results", () => {
     const h = harness({ deviceCommand: vi.fn(), writeAttribute: vi.fn() });
     await h.plugin.command(h.id("Living Room Thermostat"), { hvac_mode: "sauna" });
     expect(h.results()).toEqual([{ kind: "cmd/result", id: h.id("Living Room Thermostat"), body: { ok: false, code: "invalid", message: expect.stringMatching(/unknown hvac_mode sauna/) } }]);
+  });
+
+  it("refuses a command that isn't an object, rather than throwing where nothing catches it", async () => {
+    const h = harness({ deviceCommand: vi.fn() });
+    for (const payload of [null, 5, "on", [1]]) {
+      await expect(h.plugin.command(h.id("Kettle Plug"), payload)).resolves.toBeUndefined();
+    }
+    expect(h.results().map((r) => (r.body as { code: string }).code)).toEqual(["invalid", "invalid", "invalid", "invalid"]);
+  });
+
+  it("hands the SDK the command's promise, so a failure is counted, not left unhandled", () => {
+    const h = harness(null);
+    expect(h.plugin.onCommand(h.id("Kettle Plug"), { on: true })).toBeInstanceOf(Promise);
   });
 
   it("says so when the Matter server isn't there to send it", async () => {
