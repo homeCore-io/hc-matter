@@ -327,11 +327,20 @@ export class MatterPlugin extends PluginBase {
     const d = this.devices.get(deviceId);
     const node = d && this.nodes.get(d.nodeId);
     const client = this.link.client;
-    if (!d || !node) return this.log("warn", `command for ${deviceId}, which is not a Matter device here`);
+    if (!d || !node) {
+      this.log("warn", `command for ${deviceId}, which is not a Matter device here`);
+      return this.publishCommandResult(deviceId, false, { code: "unavailable", message: "This Matter device is not known to the plugin (yet); try again in a moment." });
+    }
     const plan = commandFor(node, d, payload);
     if (plan.ignored.length) this.log("debug", `${deviceId}: ignoring ${plan.ignored.join(", ")}`);
-    if (plan.error) return this.log("warn", `${deviceId}: ${plan.error}`);
-    if (!client) return this.log("warn", `${deviceId}: the Matter server is not connected; command dropped`);
+    if (plan.error) {
+      this.log("warn", `${deviceId}: ${plan.error}`);
+      return this.publishCommandResult(deviceId, false, { code: "invalid", message: plan.error });
+    }
+    if (!client) {
+      this.log("warn", `${deviceId}: the Matter server is not connected; command dropped`);
+      return this.publishCommandResult(deviceId, false, { code: "unavailable", message: "The Matter server is not running; try again in a moment." });
+    }
     this.causes.set(deviceId, { payload, until: Date.now() + CAUSE_WINDOW_MS });
     try {
       for (const op of plan.ops) await this.send(client, node.node_id, op);
@@ -342,7 +351,11 @@ export class MatterPlugin extends PluginBase {
       this.causes.delete(deviceId);
       this.published.delete(deviceId);
       this.publishChanges(d, node);
+      return this.publishCommandResult(deviceId, false, { code: "refused", message: `${d.name} did not take it: ${(e as Error).message}` });
     }
+    // The device took it. Say so: an action such as identify changes no state
+    // that would confirm it.
+    this.publishCommandResult(deviceId, true);
   }
 
   private async send(client: NonNullable<MatterLink["client"]>, nodeId: number | bigint, op: MatterOp): Promise<void> {
