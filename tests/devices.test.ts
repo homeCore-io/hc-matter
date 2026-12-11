@@ -341,3 +341,18 @@ describe("smoke and CO alarms, and air quality", () => {
     expect(particulateUgm3(5, 0)).toBeNull();
   });
 });
+
+describe("mounted controls", () => {
+  const mounted = (type: number): NodeData => ({
+    node_id: 11, available: true, is_bridge: false,
+    attributes: { "0/40/3": "Wall control", "1/29/0": [{ "0": type, "1": 1 }], "1/29/1": [29, 6, 8], "1/6/0": true, "1/8/0": 127 },
+  });
+
+  it("knows Mounted On/Off Control (0x010F) as a switch and Mounted Dimmable Load Control (0x0110) as a dimmer", () => {
+    const [onOff] = devicesOf(mounted(0x010f));
+    expect(onOff).toMatchObject({ kind: "switch", matterType: "Mounted On/Off Control" });
+    const [dimmer] = devicesOf(mounted(0x0110));
+    expect(dimmer).toMatchObject({ kind: "light", matterType: "Mounted Dimmable Load Control" });
+    expect(stateOf(mounted(0x0110), dimmer)).toMatchObject({ on: true, brightness_pct: 50 });
+  });
+});
