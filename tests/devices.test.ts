@@ -296,6 +296,13 @@ describe("remotes", () => {
     expect(stateOf(n, d)).toMatchObject({ button_1: 2 });
     expect(buttonPatches(d, 1, 0, { newPosition: 1 })).toEqual([{ button_1: 1, last_button: 1 }]);
   });
+
+  it("follow a latching switch's position on any of its buttons, not only the first", () => {
+    const n: NodeData = { node_id: 7, available: true, is_bridge: false, attributes: { "0/40/3": "Rocker", "0/40/18": "rocker-1", ...sw(1, 1), ...sw(2, 1) } };
+    const [d] = devicesOf(n);
+    expect(d.buttons).toEqual([1, 2]);
+    expect(devicesTouchedBy(n, [d], "2/59/1")).toEqual([d]);
+  });
 });
 
 describe("smoke and CO alarms, and air quality", () => {

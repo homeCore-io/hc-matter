@@ -1026,6 +1026,6 @@ export function commandFor(node: NodeData, device: Device, payload: Record<strin
 export function devicesTouchedBy(node: NodeData, devices: Device[], attributeKey: string): Device[] {
   const ep = Number(attributeKey.slice(0, attributeKey.indexOf("/")));
   const parents = parentsOf(node);
-  return devices.filter((d) => d.endpoint === ep || new EndpointView(node, d.endpoint, parents).searched.includes(ep)
+  return devices.filter((d) => d.endpoint === ep || d.buttons?.includes(ep) || new EndpointView(node, d.endpoint, parents).searched.includes(ep)
     || (ep === 0 && !node.is_bridge));
 }
