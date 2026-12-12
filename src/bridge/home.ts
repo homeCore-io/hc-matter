@@ -124,6 +124,21 @@ export class HomeLink {
       : [];
   }
 
+  /**
+   * A device's schema: what each attribute is, its limits and options. The
+   * snapshot carries it; device_added does not. Null when it has none.
+   */
+  async schema(deviceId: string): Promise<HomeDevice["schema"]> {
+    if (!this.access) throw new Error("no access to homeCore yet");
+    const res = await fetch(`${this.access.url}/devices/${encodeURIComponent(deviceId)}/schema`, {
+      headers: { Authorization: `Bearer ${this.access.key}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`homeCore answered ${res.status}`);
+    return (await res.json()) as HomeDevice["schema"];
+  }
+
   /** Command a device, as the other app asked. */
   async command(deviceId: string, body: Record<string, unknown>): Promise<void> {
     if (!this.access) throw new Error("no access to homeCore yet");

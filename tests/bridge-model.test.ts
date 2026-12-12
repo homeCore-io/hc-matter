@@ -266,3 +266,39 @@ describe("a damaged bridge.json", () => {
     expect(readdirSync(join(dir, "data")).some((f) => f.startsWith("bridge.json.corrupt-"))).toBe(true);
   });
 });
+
+describe("a device homeCore added after the snapshot", () => {
+  it("is shared with its schema, which device_added doesn't carry, not with a guess from its state", async () => {
+    const { BridgeService } = await import("../src/bridge/service.js");
+    const dir = mkdtempSync(join(tmpdir(), "hcm-svc-"));
+    const svc = new BridgeService(dir, "plugin.matter", () => {}) as any;
+    const events = svc.home.events;
+    const schema = { attributes: { heat_setpoint: { writable: true, min: 5, max: 35 }, hvac_mode: { writable: true, options: ["off", "heat"] } } };
+    const fetched: string[] = [];
+    svc.home = { schema: async (id: string) => (fetched.push(id), schema), pause: () => {}, close: () => {} };
+    const shared: unknown[][] = [];
+    svc.bridge = { share: async (d: HomeDevice, parts: unknown[]) => shared.push([d, parts]), unshare: async () => {} };
+    svc.store.setEnabled(true);
+    events.onSnapshot([]);
+    await new Promise((r) => setTimeout(r, 0));
+    events.onDevice(dev("thermostat", { heat_setpoint: 21, hvac_mode: "heat" }));
+    await svc.share("thermostat.1", true, false, "test");
+    expect(fetched).toEqual(["thermostat.1"]);
+    expect(shared[0][1]).toMatchObject([{ heatLimits: [5, 35], modes: ["off", "heat"] }]);
+    // A metadata change keeps it.
+    events.onDevice(dev("thermostat", { heat_setpoint: 21, hvac_mode: "heat" }, { name: "Hall" }));
+    expect(svc.devices.get("thermostat.1").schema).toEqual(schema);
+  });
+
+  it("is not shared when homeCore can't say what it can do", async () => {
+    const { BridgeService } = await import("../src/bridge/service.js");
+    const svc = new BridgeService(mkdtempSync(join(tmpdir(), "hcm-svc-")), "plugin.matter", () => {}) as any;
+    const events = svc.home.events;
+    svc.home = { schema: async () => { throw new Error("homeCore answered 500"); } };
+    svc.bridge = { share: async () => {}, unshare: async () => {} };
+    svc.store.setEnabled(true);
+    events.onDevice(dev("thermostat", { heat_setpoint: 21 }));
+    await expect(svc.share("thermostat.1", true, false, "test")).rejects.toThrow(/Could not read what thermostat.1 can do.*500/);
+    expect(svc.store.get().devices).toEqual({});
+  });
+});
