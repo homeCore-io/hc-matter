@@ -186,6 +186,12 @@ describe("commands", () => {
     expect(plan("Sink Leak", { action: "explode" }).error).toMatch(/no action explode/);
   });
 
+  it("says which keys it left out: a plug takes no brightness, though lights share its trait", () => {
+    expect(plan("Kettle Plug", { on: true, brightness_pct: 50 })).toMatchObject({ ignored: ["brightness_pct"], ops: [{ command: "on" }] });
+    expect(plan("Kettle Plug", { brightness_pct: 50 }).error).toMatch(/cannot be set: brightness_pct/);
+    expect(plan("Desk Lamp", { on: true, brightness_pct: 50, transition_ms: 100 }).ignored).toEqual([]);
+  });
+
   it("ignores the command's metadata", () => {
     expect(plan("Kettle Plug", { on: false, _hc: { command: { source: "x" } } })).toEqual({
       ops: [{ op: "command", endpoint: 3, cluster: 6, command: "off" }], ignored: [],

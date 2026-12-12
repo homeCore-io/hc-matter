@@ -211,3 +211,13 @@ describe("notices about the Matter server", () => {
     expect(last()).not.toContain("matter_server_failing");
   });
 });
+
+describe("a command with keys the device has nothing to do with", () => {
+  it("does what it can, and says what it left out instead of a bare ok", async () => {
+    const deviceCommand = vi.fn().mockResolvedValue(undefined);
+    const h = harness({ deviceCommand });
+    await h.plugin.command(h.id("Kettle Plug"), { on: true, color_temp: 2700 });
+    expect(deviceCommand).toHaveBeenCalledOnce();
+    expect(h.results()).toEqual([{ kind: "cmd/result", id: h.id("Kettle Plug"), body: { ok: true, message: expect.stringMatching(/Ignored color_temp/) } }]);
+  });
+});

@@ -1028,13 +1028,21 @@ export function commandFor(node: NodeData, device: Device, payload: Record<strin
   const p = Object.fromEntries(Object.entries(payload).filter(([k]) => k !== "_hc"));
   const ops: MatterOp[] = [];
   const handled = new Set<string>();
+  // What this device takes: a trait's keys are all it could ever take (a
+  // plug has power's color_temp), and one it can't act on was dropped while
+  // the command answered ok.
+  const takes = new Set(Object.entries(device.schema.attributes).filter(([, a]) => a.writable).map(([k]) => k));
+  takes.add("transition_ms");
+  if (takes.has("color_xy")) takes.add("color_rgb");
+  // A cover that only opens and closes still takes position 0 and 100.
+  if (f.view.has(Cluster.WindowCovering)) takes.add("position");
   const traits = TRAITS.filter((t) => t.applies(c) && t.command);
   for (const t of traits) {
     const mine = typeof p.action === "string" ? (t.actions ?? []).includes(p.action) : (t.keys ?? []).some((k) => k in p);
     if (!mine) continue;
     const err = t.command!(c, p, ops);
     if (err) return { ops: [], ignored: [], error: err };
-    for (const k of t.keys ?? []) if (k in p) handled.add(k);
+    for (const k of t.keys ?? []) if (k in p && takes.has(k)) handled.add(k);
     if (typeof p.action === "string") handled.add("action");
   }
   const ignored = Object.keys(p).filter((k) => !handled.has(k) && !(p.action && k !== "action"));

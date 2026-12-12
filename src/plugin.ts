@@ -353,7 +353,7 @@ export class MatterPlugin extends PluginBase {
       return this.publishCommandResult(deviceId, false, { code: "unavailable", message: "This Matter device is not known to the plugin (yet); try again in a moment." });
     }
     const plan = commandFor(node, d, payload);
-    if (plan.ignored.length) this.log("debug", `${deviceId}: ignoring ${plan.ignored.join(", ")}`);
+    if (plan.ignored.length) this.log("warn", `${deviceId}: ignoring ${plan.ignored.join(", ")}, which it has nothing to do with`);
     if (plan.error) {
       this.log("warn", `${deviceId}: ${plan.error}`);
       return this.publishCommandResult(deviceId, false, { code: "invalid", message: plan.error });
@@ -375,8 +375,9 @@ export class MatterPlugin extends PluginBase {
       return this.publishCommandResult(deviceId, false, { code: "refused", message: `${d.name} did not take it: ${(e as Error).message}` });
     }
     // The device took it. Say so: an action such as identify changes no state
-    // that would confirm it.
-    this.publishCommandResult(deviceId, true);
+    // that would confirm it. And what of it was left out, rather than an ok
+    // that reads as all of it.
+    this.publishCommandResult(deviceId, true, plan.ignored.length ? { message: `Ignored ${plan.ignored.join(", ")}: ${d.name} has nothing to do with it.` } : undefined);
   }
 
   private async send(client: NonNullable<MatterLink["client"]>, nodeId: number | bigint, op: MatterOp): Promise<void> {
