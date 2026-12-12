@@ -464,6 +464,8 @@ const cover: Trait = {
 const SYSTEM_MODE: Record<number, string> = { 0: "off", 1: "auto", 3: "cool", 4: "heat", 5: "heat", 6: "cool", 7: "fan_only", 8: "dry" };
 const SYSTEM_MODE_FOR: Record<string, number> = { off: 0, auto: 1, cool: 3, heat: 4, fan_only: 7, dry: 8 };
 const FAN_MODES = ["off", "low", "medium", "high", "on", "auto", "smart"];
+/** Room Air Conditioner: a thermostat that also dries and runs its fan alone. */
+const ROOM_AIR_CONDITIONER = 0x0072;
 
 const thermostat: Trait = {
   applies: ({ v }) => v.has(Cluster.Thermostat),
@@ -484,6 +486,15 @@ const thermostat: Trait = {
         min: limit(Attr.Thermostat.MinCoolSetpointLimit), max: limit(Attr.Thermostat.MaxCoolSetpointLimit) };
     }
     if (f & Feature.Thermostat.AutoMode) modes.push("auto");
+    // Matter lists no thermostat's other modes. A fan on the thermostat can
+    // run alone; a room air conditioner also dries. And the mode it is in
+    // now, whatever it is: a state outside the options can't be shown or set
+    // back.
+    const rac = deviceTypesAt(v.node, v.endpoint).includes(ROOM_AIR_CONDITIONER);
+    if (v.has(Cluster.FanControl) || rac) modes.push("fan_only");
+    if (rac) modes.push("dry");
+    const now = SYSTEM_MODE[num(v.get(Cluster.Thermostat, Attr.Thermostat.SystemMode)) ?? -1];
+    if (now && !modes.includes(now)) modes.push(now);
     attributes.hvac_mode = { kind: "enum", writable: true, display_name: "Mode", options: modes.map((value) => ({ value })) };
     attributes.hvac_action = reading("enum", { display_name: "Doing",
       options: ["idle", "heating", "cooling", "fan", "drying", "off"].map((value) => ({ value })) });
@@ -509,6 +520,12 @@ const thermostat: Trait = {
     if (typeof p.hvac_mode === "string") {
       const m = SYSTEM_MODE_FOR[p.hvac_mode];
       if (m === undefined) return `unknown hvac_mode ${p.hvac_mode}`;
+      // Modes its features rule out, refused here rather than by the device
+      // after a round trip. Fan only and dry it is asked for: Matter has no
+      // way to say whether it can.
+      const f = v.features(Cluster.Thermostat);
+      const needs: Record<string, number> = { heat: Feature.Thermostat.Heating, cool: Feature.Thermostat.Cooling, auto: Feature.Thermostat.AutoMode };
+      if (needs[p.hvac_mode] !== undefined && !(f & needs[p.hvac_mode])) return `this thermostat has no ${p.hvac_mode} mode`;
       write(Attr.Thermostat.SystemMode, m);
     }
     if (isNum(p.heat_setpoint)) write(Attr.Thermostat.OccupiedHeatingSetpoint, toHundredths(p.heat_setpoint));

@@ -247,6 +247,30 @@ describe("a plain node", () => {
     expect(stateOf({ ...node, attributes: { ...node.attributes, "1/768/8": 2 } }, d).color_xy).toBeNull();
   });
 
+  it("offers the thermostat modes it can be in, and refuses those its features rule out", () => {
+    const ac = (types: number[], clusters: number[], mode: number): NodeData => ({
+      node_id: 9, available: true, is_bridge: false,
+      attributes: {
+        "0/40/3": "AC",
+        "1/29/0": types.map((t) => ({ "0": t, "1": 1 })),
+        "1/29/1": [29, 513, ...clusters],
+        "1/513/65532": 2,
+        "1/513/28": mode,
+        "1/513/17": 2400,
+      },
+    });
+    const options = (n: NodeData) => devicesOf(n)[0].schema.attributes.hvac_mode.options!.map((o) => o.value);
+    // A cooling-only room air conditioner with a fan.
+    expect(options(ac([0x0072, 0x0301], [514], 3))).toEqual(["off", "cool", "fan_only", "dry"]);
+    // A plain thermostat with a fan, in a mode Matter has but it doesn't list.
+    expect(options(ac([0x0301], [514], 8))).toEqual(["off", "cool", "fan_only", "dry"]);
+    expect(options(ac([0x0301], [], 3))).toEqual(["off", "cool"]);
+    const n = ac([0x0301], [], 3);
+    expect(commandFor(n, devicesOf(n)[0], { hvac_mode: "heat" }).error).toMatch(/no heat mode/);
+    expect(commandFor(n, devicesOf(n)[0], { hvac_mode: "auto" }).error).toMatch(/no auto mode/);
+    expect(commandFor(n, devicesOf(n)[0], { hvac_mode: "fan_only" }).ops).toHaveLength(1);
+  });
+
   it("keeps an endpoint of a type it does not know, as a generic device", () => {
     const node: NodeData = {
       node_id: 7, available: true, is_bridge: false,
