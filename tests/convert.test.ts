@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  coverFromMatter, coverToMatter, halfPercent, hundredths, illuminanceToLux, kelvinToMireds, levelToPct, milli,
+  coverFromMatter, coverToMatter, halfPercent, hueSatToRgb, hundredths, illuminanceToLux, kelvinToMireds, levelToPct, milli,
   miredsToKelvin, mwhToKwh, num, pctToLevel, rgbToHueSat, rgbToXy, xyFromMatter, xyToMatter, xyToRgb,
 } from "../src/convert.js";
 
@@ -56,6 +56,16 @@ describe("colour", () => {
     expect(rgbToHueSat({ r: 255, g: 0, b: 0 })).toEqual({ hue: 0, saturation: 254 });
     expect(rgbToHueSat({ r: 0, g: 0, b: 255 }).hue).toBe(169);
     expect(rgbToHueSat({ r: 255, g: 255, b: 255 }).saturation).toBe(0);
+  });
+  it("goes back from hue and saturation to the same colour", () => {
+    expect(hueSatToRgb(0, 254)).toEqual({ r: 255, g: 0, b: 0 });
+    expect(hueSatToRgb(0, 0)).toEqual({ r: 255, g: 255, b: 255 });
+    for (const c of [{ r: 0, g: 0, b: 255 }, { r: 0, g: 255, b: 0 }, { r: 255, g: 128, b: 0 }]) {
+      const { hue, saturation } = rgbToHueSat(c);
+      const back = hueSatToRgb(hue, saturation)!;
+      for (const k of ["r", "g", "b"] as const) expect(Math.abs(back[k] - c[k])).toBeLessThanOrEqual(4);
+    }
+    expect(hueSatToRgb(null, 10)).toBeNull();
   });
 });
 

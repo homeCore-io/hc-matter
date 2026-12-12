@@ -106,6 +106,20 @@ export function rgbToHueSat({ r, g, b }: Rgb): { hue: number; saturation: number
   return { hue: clamp(Math.round((deg / 360) * 254), 0, 254), saturation: clamp(Math.round(sat * 254), 0, 254) };
 }
 
+/** Matter hue and saturation (each 0–254) to sRGB at full brightness: the reverse of rgbToHueSat. */
+export function hueSatToRgb(hue: unknown, saturation: unknown): Rgb | null {
+  const h = num(hue);
+  const s = num(saturation);
+  if (h === null || s === null) return null;
+  const deg = (clamp(h, 0, 254) / 254) * 360;
+  const sat = clamp(s, 0, 254) / 254;
+  const f = (n: number) => {
+    const k = (n + deg / 60) % 6;
+    return 1 - sat * Math.max(0, Math.min(k, 4 - k, 1));
+  };
+  return { r: Math.round(f(5) * 255), g: Math.round(f(3) * 255), b: Math.round(f(1) * 255) };
+}
+
 // ── Measurements ────────────────────────────────────────────────────────────
 
 /** Hundredths (°C, %RH) to the unit. */

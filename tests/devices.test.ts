@@ -223,6 +223,30 @@ describe("a plain node", () => {
     expect(devicesTouchedBy(node, [d], "0/47/12")).toEqual([d]);
   });
 
+  it("reports a hue and saturation light's colour as the xy it declares", () => {
+    const node: NodeData = {
+      node_id: 8, available: true, is_bridge: false,
+      attributes: {
+        "0/40/3": "Strip",
+        "1/29/0": [{ "0": 0x010d, "1": 1 }],
+        "1/29/1": [29, 6, 8, 768],
+        "1/6/0": true,
+        "1/8/0": 254,
+        "1/768/65532": 1,
+        "1/768/8": 0,
+        "1/768/0": 0,
+        "1/768/1": 254,
+      },
+    };
+    const [d] = devicesOf(node);
+    expect(d.schema.attributes.color_xy).toMatchObject({ writable: true });
+    const xy = stateOf(node, d).color_xy as { x: number; y: number };
+    expect(xy.x).toBeCloseTo(0.64, 2);
+    expect(xy.y).toBeCloseTo(0.33, 2);
+    // In colour temperature mode it has no xy to report.
+    expect(stateOf({ ...node, attributes: { ...node.attributes, "1/768/8": 2 } }, d).color_xy).toBeNull();
+  });
+
   it("keeps an endpoint of a type it does not know, as a generic device", () => {
     const node: NodeData = {
       node_id: 7, available: true, is_bridge: false,

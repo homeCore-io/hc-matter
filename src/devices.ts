@@ -14,7 +14,7 @@
 import { createHash } from "node:crypto";
 import { Attr, Cluster, DeviceTypes, Feature, Global, deviceTypeName } from "./clusters.js";
 import {
-  coverFromMatter, coverToMatter, halfPercent, hundredths, illuminanceToLux, kelvinToMireds, levelToPct, milli,
+  coverFromMatter, coverToMatter, halfPercent, hueSatToRgb, hundredths, illuminanceToLux, kelvinToMireds, levelToPct, milli,
   miredsToKelvin, mwhToKwh, num, pctToLevel, rgbToHueSat, rgbToXy, toHundredths, xyFromMatter, xyToMatter, xyToRgb,
   type Rgb, type Xy,
 } from "./convert.js";
@@ -300,7 +300,13 @@ const power: Trait = {
         const y = xyFromMatter(v.get(Cluster.ColorControl, Attr.ColorControl.CurrentY));
         s.color_xy = mode !== 2 && x !== null && y !== null ? { x, y } : null;
       } else if (f & Feature.ColorControl.HueSaturation) {
-        s.color_xy = null;
+        // A hue and saturation light: its colour as xy, which is what it
+        // declares and takes (as hue and saturation). Null was a colour it
+        // could be set to and never said it had.
+        const rgb = mode === 0 || mode === null
+          ? hueSatToRgb(v.get(Cluster.ColorControl, Attr.ColorControl.CurrentHue), v.get(Cluster.ColorControl, Attr.ColorControl.CurrentSaturation))
+          : null;
+        s.color_xy = rgb ? rgbToXy(rgb) : null;
       }
     }
     return s;
