@@ -107,6 +107,9 @@ export class MatterServerProcess {
       env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: this.settings.storageDir, NODE_ENV: "production" },
     });
     this.child = child;
+    // The lifeline pipe: an error on it (EPIPE, as the server goes) would
+    // otherwise be unhandled and end the plugin. Said; the exit is handled.
+    child.stdin?.on("error", (e) => this.log("debug", `matter-server stdin: ${e.message}`));
     this.tail = [];
     let ready = false;
     let healthy: NodeJS.Timeout | undefined;
