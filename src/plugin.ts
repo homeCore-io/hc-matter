@@ -661,7 +661,11 @@ export class MatterPlugin extends PluginBase {
         devices: devices.map((d) => ({ id: d.id, name: d.name, type: d.kind })),
       });
     } catch (e) {
-      ctx.error(pairingError(e as Error & { reason?: string; errorCode?: number }));
+      const err = e as Error & { reason?: string; errorCode?: number };
+      // The page gets it in words a person can act on; the log keeps what
+      // matter-server actually said, which those words may leave out.
+      this.log("warn", `pairing failed: ${err.message}${err.reason ? ` (${err.reason})` : ""}`);
+      ctx.error(pairingError(err));
     }
   }
 
