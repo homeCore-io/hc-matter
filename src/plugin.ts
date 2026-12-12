@@ -212,7 +212,7 @@ export class MatterPlugin extends PluginBase {
     const node = this.nodes.get(d.nodeId);
     if (!node) return;
     if (register) {
-      this.registerDeviceFull(d.id, d.name, { deviceType: d.kind, previousId: d.previousId });
+      this.registerDeviceFull(d.id, d.name, { deviceType: d.kind });
       this.registerDeviceSchema(d.id, d.schema);
       this.published.delete(d.id);
       this.availability.delete(d.id);

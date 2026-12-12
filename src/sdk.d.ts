@@ -69,8 +69,7 @@ declare module "homecore-plugin-sdk" {
     withUiDir(dir: string, version: string): this;
     enableDevicePersistence(path: string): void;
     reconcileDevices(live: Iterable<string>): { staleUnregistered: string[]; unknownInLive: string[] };
-    // previousId: TRANSITION(plugin-identity), the id before ids carried their instance.
-    registerDeviceFull(deviceId: string, name: string, opts?: { deviceType?: string; area?: string; capabilities?: object; previousId?: string }): void;
+    registerDeviceFull(deviceId: string, name: string, opts?: { deviceType?: string; area?: string; capabilities?: object }): void;
     registerDeviceSchema(deviceId: string, schema: object): void;
     unregisterDevice(deviceId: string): void;
     publishState(deviceId: string, state: object, options?: { change?: object }): void;

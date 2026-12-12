@@ -15,11 +15,11 @@ export interface HomeEvents {
   /** Added, or its name, room, type or security changed. */
   onDevice(device: HomeDevice): void;
   onRemoved(deviceId: string): void;
-  /** TRANSITION(plugin-identity): homeCore moved a device to a new id. */
+  /** TRANSITION(core-ids): homeCore moved a device to a new id. */
   onRenamed(from: string, to: string): void;
 }
 
-// TRANSITION(plugin-identity): device_renamed goes with core's device renames.
+// TRANSITION(core-ids): device_renamed goes with core's device renames.
 const TYPES = ["device_state_changed", "device_availability_changed", "device_added", "device_metadata_changed", "device_removed", "device_renamed"];
 /** How often the stream to homeCore is pinged; a ping unanswered by the next one ends it. */
 const HEARTBEAT_MS = 30_000;
@@ -121,7 +121,7 @@ export class HomeLink {
       case "device_removed":
         if (typeof e.device_id === "string") this.events.onRemoved(e.device_id);
         break;
-      // TRANSITION(plugin-identity): goes with core's device renames.
+      // TRANSITION(core-ids): goes with core's device renames.
       case "device_renamed":
         if (typeof e.from === "string" && typeof e.to === "string") this.events.onRenamed(e.from, e.to);
         break;
@@ -129,7 +129,7 @@ export class HomeLink {
   }
 
   /**
-   * TRANSITION(plugin-identity): every rename homeCore has made (`from` the
+   * TRANSITION(core-ids): every rename homeCore has made (`from` the
    * old id, `to` where it is now), for choices kept while this plugin was
    * stopped or older. Goes with core's device renames.
    */

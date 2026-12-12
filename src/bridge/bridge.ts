@@ -348,7 +348,7 @@ export class MatterBridge {
   }
 
   /**
-   * TRANSITION(plugin-identity): homeCore renamed a shared device. Its parts
+   * TRANSITION(core-ids): homeCore renamed a shared device. Its parts
    * stay as they are (same endpoints, same keys); only the id it is
    * commanded and followed by changes. Goes with core's device renames.
    */

@@ -147,7 +147,7 @@ export class BridgeService {
         this.devices.delete(id);
         void this.bridge?.unshare(id);
       },
-      // TRANSITION(plugin-identity): goes with core's device renames.
+      // TRANSITION(core-ids): goes with core's device renames.
       onRenamed: (from, to) => this.followRename(from, to),
     });
   }
@@ -218,7 +218,7 @@ export class BridgeService {
   }
 
   /**
-   * TRANSITION(plugin-identity): a shared device moved to a new id. It stays
+   * TRANSITION(core-ids): a shared device moved to a new id. It stays
    * shared, the same device in the other app. core sends device_added for the
    * new id next, which places it. Goes with core's device renames.
    */
@@ -231,7 +231,7 @@ export class BridgeService {
   }
 
   private async onSnapshot(list: HomeDevice[]): Promise<void> {
-    // TRANSITION(plugin-identity): renames made while this plugin was stopped
+    // TRANSITION(core-ids): renames made while this plugin was stopped
     // (or before it knew about them). Goes with core's device renames.
     try {
       for (const { from, to } of await this.home.renamed()) this.followRename(from, to);

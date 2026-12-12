@@ -57,12 +57,6 @@ export type MatterOp =
 
 export interface Device {
   id: string;
-  /**
-   * TRANSITION(plugin-identity): the id it had before ids carried their
-   * instance (`matter_<local>`), sent at registration so homeCore moves the
-   * device, its rules and history over. Goes with the SDKs' `previousId`.
-   */
-  previousId: string;
   nodeId: string;
   endpoint: number;
   name: string;
@@ -981,8 +975,6 @@ export function devicesOf(node: NodeData, idFor: IdFor): Device[] {
     const local = localDeviceId(node, f.endpoint, f.view);
     return {
       id: idFor(local),
-      // TRANSITION(plugin-identity): goes with Device.previousId.
-      previousId: `matter_${local}`,
       nodeId, endpoint: f.endpoint, name, kind: f.kind,
       matterType: f.types.map(deviceTypeName).join(", "), schema,
       ...(f.buttons ? { buttons: f.buttons } : {}),
