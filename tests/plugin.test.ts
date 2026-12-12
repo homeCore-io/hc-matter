@@ -5,9 +5,10 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { unpack } from "../src/backup.js";
+import { pack, unpack } from "../src/backup.js";
 import { parseConfig } from "../src/config.js";
 import type { NodeData } from "../src/devices.js";
+import { MatterLink } from "../src/link.js";
 import { MatterPlugin } from "../src/plugin.js";
 
 const fixture = (): NodeData => JSON.parse(readFileSync(new URL("./fixtures/standin-node.json", import.meta.url), "utf8"));
@@ -121,6 +122,7 @@ function streamCtx() {
 
 describe("backups", () => {
   it("hold the controller's pairings when storage_dir puts them somewhere of its own", async () => {
+    vi.spyOn(MatterLink.prototype, "connect").mockImplementation(() => {});
     const h = harness({ disconnect: () => {} }, 'storage_dir = "fabric"\n');
     // Started again after the copy: not in a test.
     h.plugin.server.resume = () => {};
@@ -132,5 +134,37 @@ describe("backups", () => {
     const file = Buffer.from(events.filter((e) => e.data?.data?.piece !== undefined).map((e) => e.data.data.piece).join(""), "base64");
     // What restore_backup would take back.
     expect(Object.keys(unpack(file).files)).toContain("matter-server/server-1/snapshot.json.gz");
+  });
+});
+
+describe("pausing Matter", () => {
+  it("connects again after a server that didn't stop in time, which never says it is ready again", async () => {
+    const connect = vi.spyOn(MatterLink.prototype, "connect").mockImplementation(() => {});
+    const h = harness({ disconnect: () => {} });
+    h.plugin.server.stop = async () => false;
+    h.plugin.server.resume = () => {};
+    const { ctx, events } = streamCtx();
+    await h.plugin.backup(ctx);
+    expect(events.find((e) => e.kind === "error")?.data).toMatch(/didn't pause in time/);
+    expect(connect).toHaveBeenCalled();
+    connect.mockRestore();
+  });
+
+  it("starts again when a restore fails, and says why", async () => {
+    const connect = vi.spyOn(MatterLink.prototype, "connect").mockImplementation(() => {});
+    const h = harness({ disconnect: () => {} });
+    h.plugin.server.stop = async () => true;
+    const resume = vi.fn();
+    h.plugin.server.resume = resume;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mkdirSync(join(h.config.matter.storageDir, "server-1"), { recursive: true });
+    writeFileSync(join(h.config.matter.storageDir, "server-1", "snapshot.json.gz"), "fabric");
+    // A backup whose second file can't be written (its folder is a file).
+    const file = join(h.dir, "backup.json.gz");
+    writeFileSync(file, pack({ "matter-server/a": Buffer.from("x"), "matter-server/a/b": Buffer.from("y") }, "0.0.0"));
+    await expect(h.plugin.restore(file)).rejects.toThrow(/previous pairings are back in place/);
+    expect(resume).toHaveBeenCalled();
+    expect(readFileSync(join(h.config.matter.storageDir, "server-1", "snapshot.json.gz"), "utf8")).toBe("fabric");
+    connect.mockRestore();
   });
 });

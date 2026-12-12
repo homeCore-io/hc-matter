@@ -523,6 +523,11 @@ export class MatterPlugin extends PluginBase {
   private resumeMatter(): void {
     this.link = this.newLink();
     this.server.resume();
+    // The server's "ready" connects the link, but only a server started
+    // anew says it. One that did not stop in time is still running (or
+    // still stopping) and never will: try now, and the link keeps trying
+    // until one answers.
+    this.link.connect();
     this.bridge.resume().catch((e) => this.log("error", `bridge: could not start again: ${(e as Error).message}`));
   }
 
