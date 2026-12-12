@@ -59,15 +59,17 @@ describe("the watch", () => {
 });
 
 describe("a check that throws", () => {
-  it("does not stop the watch", async () => {
+  it("does not stop the watch, and says why it failed", async () => {
     let calls = 0;
+    const said: string[] = [];
     const watch = new FirmwareWatch(async () => {
       calls += 1;
       throw new Error("the ledger is down");
-    }, 5, 10);
+    }, 5, 10, (e) => said.push(e.message));
     watch.start();
     await new Promise((r) => setTimeout(r, 40));
     watch.stop();
     expect(calls).toBeGreaterThanOrEqual(2);
+    expect(said[0]).toBe("the ledger is down");
   });
 });

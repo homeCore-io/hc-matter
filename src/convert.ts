@@ -39,10 +39,17 @@ export function miredsToKelvin(mireds: unknown): number | null {
   return m && m > 0 ? Math.round(1_000_000 / m) : null;
 }
 
-/** Mireds for a kelvin, inside what the light says it can do. */
+/**
+ * Mireds for a kelvin, inside what the light says it can do. A limit of 0
+ * (or less, or the two the wrong way round) is a light that didn't fill them
+ * in, not a range: clamping to a max of 0 sent every colour temperature as 0.
+ */
 export function kelvinToMireds(kelvin: number, minMireds?: number | null, maxMireds?: number | null): number {
   const m = Math.round(1_000_000 / clamp(kelvin, 1000, 20000));
-  return clamp(m, minMireds ?? 1, maxMireds ?? 65279);
+  let lo = minMireds != null && minMireds > 0 ? minMireds : 1;
+  let hi = maxMireds != null && maxMireds > 0 ? maxMireds : 65279;
+  if (lo > hi) [lo, hi] = [1, 65279];
+  return clamp(m, lo, hi);
 }
 
 /** CIE x or y, Matter's 0–65279 (of 65536). */
@@ -104,6 +111,20 @@ export function rgbToHueSat({ r, g, b }: Rgb): { hue: number; saturation: number
   const deg = (h * 60 + 360) % 360;
   const sat = max === 0 ? 0 : d / max;
   return { hue: clamp(Math.round((deg / 360) * 254), 0, 254), saturation: clamp(Math.round(sat * 254), 0, 254) };
+}
+
+/** Matter hue and saturation (each 0–254) to sRGB at full brightness: the reverse of rgbToHueSat. */
+export function hueSatToRgb(hue: unknown, saturation: unknown): Rgb | null {
+  const h = num(hue);
+  const s = num(saturation);
+  if (h === null || s === null) return null;
+  const deg = (clamp(h, 0, 254) / 254) * 360;
+  const sat = clamp(s, 0, 254) / 254;
+  const f = (n: number) => {
+    const k = (n + deg / 60) % 6;
+    return 1 - sat * Math.max(0, Math.min(k, 4 - k, 1));
+  };
+  return { r: Math.round(f(5) * 255), g: Math.round(f(3) * 255), b: Math.round(f(1) * 255) };
 }
 
 // ── Measurements ────────────────────────────────────────────────────────────

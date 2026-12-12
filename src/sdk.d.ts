@@ -78,11 +78,14 @@ declare module "homecore-plugin-sdk" {
     publishStateForCommand(deviceId: string, state: object, commandPayload: object, fallbackSource?: string): void;
     publishStatePartialForCommand(deviceId: string, patch: object, commandPayload: object, fallbackSource?: string): void;
     publishAvailability(deviceId: string, available: boolean): void;
+    /** `{ok, code?, message?}` on the device's `cmd/result`, once per command. */
+    publishCommandResult(deviceId: string, ok: boolean, opts?: { code?: string; message?: string }): void;
     publishPluginStatus(status: "active" | "degraded" | "offline"): void;
     setAlerts(deviceId: string, alerts: PluginAlert[]): void;
     forwardLog(level: string, message: string, fields?: object | null): void;
     onConnect(): void;
-    onCommand(deviceId: string, payload: Record<string, unknown>): void;
+    /** A returned promise that rejects counts the command as dropped. */
+    onCommand(deviceId: string, payload: Record<string, unknown>): void | Promise<void>;
     onAction(action: string, params: Record<string, unknown>, ctx: StreamContext | null, caller?: Caller | null): unknown;
     onLogLevel(level: string): void;
     onApiAccess(url: string, key: string, scopes: string[]): void;

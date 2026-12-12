@@ -14,7 +14,7 @@
 import { createHash } from "node:crypto";
 import { Attr, Cluster, DeviceTypes, Feature, Global, deviceTypeName } from "./clusters.js";
 import {
-  coverFromMatter, coverToMatter, halfPercent, hundredths, illuminanceToLux, kelvinToMireds, levelToPct, milli,
+  coverFromMatter, coverToMatter, halfPercent, hueSatToRgb, hundredths, illuminanceToLux, kelvinToMireds, levelToPct, milli,
   miredsToKelvin, mwhToKwh, num, pctToLevel, rgbToHueSat, rgbToXy, toHundredths, xyFromMatter, xyToMatter, xyToRgb,
   type Rgb, type Xy,
 } from "./convert.js";
@@ -300,7 +300,13 @@ const power: Trait = {
         const y = xyFromMatter(v.get(Cluster.ColorControl, Attr.ColorControl.CurrentY));
         s.color_xy = mode !== 2 && x !== null && y !== null ? { x, y } : null;
       } else if (f & Feature.ColorControl.HueSaturation) {
-        s.color_xy = null;
+        // A hue and saturation light: its colour as xy, which is what it
+        // declares and takes (as hue and saturation). Null was a colour it
+        // could be set to and never said it had.
+        const rgb = mode === 0 || mode === null
+          ? hueSatToRgb(v.get(Cluster.ColorControl, Attr.ColorControl.CurrentHue), v.get(Cluster.ColorControl, Attr.ColorControl.CurrentSaturation))
+          : null;
+        s.color_xy = rgb ? rgbToXy(rgb) : null;
       }
     }
     return s;
@@ -342,6 +348,13 @@ const power: Trait = {
     const level = isNum(p.brightness_pct) && isLight && v.has(Cluster.LevelControl) ? pctToLevel(p.brightness_pct) : null;
     if (p.on === false || level === 0) {
       ops.push({ op: "command", endpoint: ep, cluster: Cluster.OnOff, command: "off" });
+      // Off, at this brightness next time: set while off (ExecuteIfOff), so
+      // the light doesn't jump to it on its way off. Dropping it said "done"
+      // to a brightness that was never sent.
+      if (level !== null && level > 0) {
+        ops.push({ op: "command", endpoint: ep, cluster: Cluster.LevelControl, command: "moveToLevel",
+          payload: { level, transitionTime: 0, ...ExecuteIfOff } });
+      }
     } else if (level !== null) {
       ops.push({ op: "command", endpoint: ep, cluster: Cluster.LevelControl, command: "moveToLevelWithOnOff",
         payload: { level, transitionTime: tt, optionsMask: 0, optionsOverride: 0 } });
@@ -383,7 +396,8 @@ const lock: Trait = {
       jammed: ls === 0 || ds === 2,
     };
     if (v.features(Cluster.DoorLock) & Feature.DoorLock.DoorPositionSensor) {
-      s.open = ds === null ? null : ds === 0 || ds === 5 ? true : ds === 1 ? false : null;
+      // DoorOpen, DoorForcedOpen and DoorAjar are open; DoorClosed is closed.
+      s.open = ds === null ? null : ds === 0 || ds === 3 || ds === 5 ? true : ds === 1 ? false : null;
     }
     return s;
   },
@@ -450,6 +464,8 @@ const cover: Trait = {
 const SYSTEM_MODE: Record<number, string> = { 0: "off", 1: "auto", 3: "cool", 4: "heat", 5: "heat", 6: "cool", 7: "fan_only", 8: "dry" };
 const SYSTEM_MODE_FOR: Record<string, number> = { off: 0, auto: 1, cool: 3, heat: 4, fan_only: 7, dry: 8 };
 const FAN_MODES = ["off", "low", "medium", "high", "on", "auto", "smart"];
+/** Room Air Conditioner: a thermostat that also dries and runs its fan alone. */
+const ROOM_AIR_CONDITIONER = 0x0072;
 
 const thermostat: Trait = {
   applies: ({ v }) => v.has(Cluster.Thermostat),
@@ -470,6 +486,15 @@ const thermostat: Trait = {
         min: limit(Attr.Thermostat.MinCoolSetpointLimit), max: limit(Attr.Thermostat.MaxCoolSetpointLimit) };
     }
     if (f & Feature.Thermostat.AutoMode) modes.push("auto");
+    // Matter lists no thermostat's other modes. A fan on the thermostat can
+    // run alone; a room air conditioner also dries. And the mode it is in
+    // now, whatever it is: a state outside the options can't be shown or set
+    // back.
+    const rac = deviceTypesAt(v.node, v.endpoint).includes(ROOM_AIR_CONDITIONER);
+    if (v.has(Cluster.FanControl) || rac) modes.push("fan_only");
+    if (rac) modes.push("dry");
+    const now = SYSTEM_MODE[num(v.get(Cluster.Thermostat, Attr.Thermostat.SystemMode)) ?? -1];
+    if (now && !modes.includes(now)) modes.push(now);
     attributes.hvac_mode = { kind: "enum", writable: true, display_name: "Mode", options: modes.map((value) => ({ value })) };
     attributes.hvac_action = reading("enum", { display_name: "Doing",
       options: ["idle", "heating", "cooling", "fan", "drying", "off"].map((value) => ({ value })) });
@@ -495,6 +520,12 @@ const thermostat: Trait = {
     if (typeof p.hvac_mode === "string") {
       const m = SYSTEM_MODE_FOR[p.hvac_mode];
       if (m === undefined) return `unknown hvac_mode ${p.hvac_mode}`;
+      // Modes its features rule out, refused here rather than by the device
+      // after a round trip. Fan only and dry it is asked for: Matter has no
+      // way to say whether it can.
+      const f = v.features(Cluster.Thermostat);
+      const needs: Record<string, number> = { heat: Feature.Thermostat.Heating, cool: Feature.Thermostat.Cooling, auto: Feature.Thermostat.AutoMode };
+      if (needs[p.hvac_mode] !== undefined && !(f & needs[p.hvac_mode])) return `this thermostat has no ${p.hvac_mode} mode`;
       write(Attr.Thermostat.SystemMode, m);
     }
     if (isNum(p.heat_setpoint)) write(Attr.Thermostat.OccupiedHeatingSetpoint, toHundredths(p.heat_setpoint));
@@ -997,13 +1028,21 @@ export function commandFor(node: NodeData, device: Device, payload: Record<strin
   const p = Object.fromEntries(Object.entries(payload).filter(([k]) => k !== "_hc"));
   const ops: MatterOp[] = [];
   const handled = new Set<string>();
+  // What this device takes: a trait's keys are all it could ever take (a
+  // plug has power's color_temp), and one it can't act on was dropped while
+  // the command answered ok.
+  const takes = new Set(Object.entries(device.schema.attributes).filter(([, a]) => a.writable).map(([k]) => k));
+  takes.add("transition_ms");
+  if (takes.has("color_xy")) takes.add("color_rgb");
+  // A cover that only opens and closes still takes position 0 and 100.
+  if (f.view.has(Cluster.WindowCovering)) takes.add("position");
   const traits = TRAITS.filter((t) => t.applies(c) && t.command);
   for (const t of traits) {
     const mine = typeof p.action === "string" ? (t.actions ?? []).includes(p.action) : (t.keys ?? []).some((k) => k in p);
     if (!mine) continue;
     const err = t.command!(c, p, ops);
     if (err) return { ops: [], ignored: [], error: err };
-    for (const k of t.keys ?? []) if (k in p) handled.add(k);
+    for (const k of t.keys ?? []) if (k in p && takes.has(k)) handled.add(k);
     if (typeof p.action === "string") handled.add("action");
   }
   const ignored = Object.keys(p).filter((k) => !handled.has(k) && !(p.action && k !== "action"));
@@ -1026,6 +1065,6 @@ export function commandFor(node: NodeData, device: Device, payload: Record<strin
 export function devicesTouchedBy(node: NodeData, devices: Device[], attributeKey: string): Device[] {
   const ep = Number(attributeKey.slice(0, attributeKey.indexOf("/")));
   const parents = parentsOf(node);
-  return devices.filter((d) => d.endpoint === ep || new EndpointView(node, d.endpoint, parents).searched.includes(ep)
+  return devices.filter((d) => d.endpoint === ep || d.buttons?.includes(ep) || new EndpointView(node, d.endpoint, parents).searched.includes(ep)
     || (ep === 0 && !node.is_bridge));
 }

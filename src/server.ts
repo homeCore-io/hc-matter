@@ -66,6 +66,8 @@ const HEALTHY_AFTER_MS = 30_000;
 export interface ServerEvents {
   /** The socket accepts connections. */
   onReady(): void;
+  /** It has been up HEALTHY_AFTER_MS since it was ready: not one that starts and falls over. */
+  onHealthy?(): void;
   /** It exited; `crashes` counts exits in a row that came too soon. */
   onExit(code: number | null, signal: string | null, crashes: number, lastLines: string[]): void;
 }
@@ -105,13 +107,21 @@ export class MatterServerProcess {
       env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: this.settings.storageDir, NODE_ENV: "production" },
     });
     this.child = child;
+    // The lifeline pipe: an error on it (EPIPE, as the server goes) would
+    // otherwise be unhandled and end the plugin. Said; the exit is handled.
+    child.stdin?.on("error", (e) => this.log("debug", `matter-server stdin: ${e.message}`));
     this.tail = [];
     let ready = false;
+    let healthy: NodeJS.Timeout | undefined;
     const becameReady = () => {
       if (ready || this.child !== child) return;
       ready = true;
       clearInterval(watch);
       this.events.onReady();
+      healthy = setTimeout(() => {
+        if (this.child === child) this.events.onHealthy?.();
+      }, HEALTHY_AFTER_MS);
+      healthy.unref?.();
     };
     // Ready when its socket exists: not from its log, whose "listening" line
     // is a notice that log_level = "warn" or "error" would filter out.
@@ -131,8 +141,12 @@ export class MatterServerProcess {
     };
     createInterface({ input: child.stdout! }).on("line", onLine);
     createInterface({ input: child.stderr! }).on("line", onLine);
-    child.on("error", (e) => this.log("error", `could not start matter-server: ${e.message}`));
-    child.on("exit", (code, signal) => {
+    let gone = false;
+    const exited = (code: number | null, signal: string | null) => {
+      if (gone) return;
+      gone = true;
+      clearInterval(watch);
+      clearTimeout(healthy);
       this.child = null;
       if (this.stopping) return;
       const ranFor = Date.now() - started;
@@ -146,7 +160,17 @@ export class MatterServerProcess {
       this.log("warn", `matter-server exited (${signal ?? `code ${code}`}); restarting in ${Math.round(this.backoff / 1000)}s`);
       this.restartTimer = setTimeout(() => this.start(), this.backoff);
       this.backoff = Math.min(MAX_BACKOFF_MS, this.backoff * 2);
+    };
+    child.on("error", (e) => {
+      this.log("error", `could not start matter-server: ${e.message}`);
+      // Never started (the interpreter gone, no processes or files left):
+      // no "exit" follows, so nothing would restart it.
+      if (child.pid === undefined) {
+        this.tail.push(`could not start matter-server: ${e.message}`);
+        exited(null, null);
+      }
     });
+    child.on("exit", (code, signal) => exited(code, signal));
   }
 
   /**

@@ -65,7 +65,12 @@ const writable = (d: HomeDevice, attr: string) => d.schema?.attributes?.[attr]?.
 
 /** A key matter.js accepts as an endpoint id: lowercase letters, digits and underscores. */
 export function partKey(deviceId: string, suffix = ""): string {
-  return `hc_${deviceId.toLowerCase().replace(/[^a-z0-9]+/g, "_")}${suffix}`.slice(0, 60);
+  const base = `hc_${deviceId.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
+  const key = `${base}${suffix}`.slice(0, 60);
+  // A base of 60 or more lost the whole suffix, and the part had the main
+  // part's key; keep the suffix then. Every key that was distinct stays as it
+  // was: the other app knows a part by it.
+  return suffix && key === base.slice(0, 60) ? `${base.slice(0, 60 - suffix.length)}${suffix}` : key;
 }
 
 /** The name the house uses for it. */
@@ -133,6 +138,13 @@ function optionValues(a?: SchemaAttr): string[] {
 const limits = (a: SchemaAttr | undefined, lo: number, hi: number): [number, number] =>
   [typeof a?.min === "number" ? a.min : lo, typeof a?.max === "number" ? a.max : hi];
 
+/**
+ * The least a heat and a cool setpoint may be apart on a thermostat with an
+ * auto mode, in °C. Matter keeps it as MinSetpointDeadBand in tenths of a
+ * degree (20 here); matter.js holds the setpoints that far apart itself.
+ */
+export const DEADBAND_C = 2;
+
 /** A thermostat as what it has: heating, cooling or both, and its own modes and limits. */
 function thermostatPart(d: HomeDevice, key: string): BridgePart[] | { reason: string } {
   const sch = d.schema?.attributes ?? {};
@@ -142,13 +154,41 @@ function thermostatPart(d: HomeDevice, key: string): BridgePart[] | { reason: st
   const declared = optionValues(sch.hvac_mode);
   const known = declared.length ? declared : typeof d.attributes.hvac_mode === "string" ? [d.attributes.hvac_mode] : [];
   const modes = known.filter((m) => m in SYSTEM_MODE_FOR && (m !== "heat" || heat) && (m !== "cool" || cool) && (m !== "auto" || (heat && cool)));
+  const heatLimits = limits(sch[heat ?? ""], 7, 30);
+  const coolLimits = limits(sch[cool ?? ""], 16, 32);
+  if (modes.includes("auto")) {
+    // Matter wants the two ranges the deadband apart at both ends, or the
+    // thermostat is refused (or moved by matter.js) when it is made: cooling
+    // starts no lower, and heating ends no higher, than that allows.
+    coolLimits[0] = Math.max(coolLimits[0], heatLimits[0] + DEADBAND_C);
+    heatLimits[1] = Math.min(heatLimits[1], coolLimits[1] - DEADBAND_C);
+  }
   return [{
     key, kind: "thermostat", heat, cool,
-    heatLimits: limits(sch[heat ?? ""], 7, 30),
-    coolLimits: limits(sch[cool ?? ""], 16, 32),
+    heatLimits,
+    coolLimits,
     modes,
     modeWritable: writable(d, "hvac_mode"),
   }];
+}
+
+/** Whether the bridge's thermostat has Matter's AutoMode: heating, cooling, and an auto mode to set. */
+export function hasAutoMode(part: BridgePart): boolean {
+  return !!part.heat && !!part.cool && (part.modes ?? []).includes("auto");
+}
+
+/**
+ * Whether the bridge's thermostat can show a mode. matter.js refuses heat on
+ * one without heating, cool on one without cooling, and auto without
+ * AutoMode; off, fan only and dry any thermostat may be in.
+ */
+export function showsMode(part: BridgePart, mode: string): boolean {
+  switch (mode) {
+    case "heat": return !!part.heat;
+    case "cool": return !!part.cool;
+    case "auto": return hasAutoMode(part);
+    default: return mode in SYSTEM_MODE_FOR;
+  }
 }
 
 export const SYSTEM_MODE_FOR: Record<string, number> = { off: 0, auto: 1, cool: 3, heat: 4, fan_only: 7, dry: 8 };
@@ -261,7 +301,10 @@ export function clusterState(part: BridgePart, a: Record<string, unknown>): Reco
       const clamp = (v: number, [lo, hi]: [number, number]) => Math.min(hi, Math.max(lo, v));
       if (part.heat && typeof a[part.heat] === "number") t.occupiedHeatingSetpoint = toHundredths(clamp(a[part.heat] as number, part.heatLimits ?? [7, 30]));
       if (part.cool && typeof a[part.cool] === "number") t.occupiedCoolingSetpoint = toHundredths(clamp(a[part.cool] as number, part.coolLimits ?? [16, 32]));
-      if (typeof a.hvac_mode === "string" && a.hvac_mode in SYSTEM_MODE_FOR) t.systemMode = SYSTEM_MODE_FOR[a.hvac_mode];
+      // A mode this thermostat can't be in on Matter (auto without AutoMode,
+      // cool on a heating-only one) is left as it was: matter.js would refuse
+      // it, and with it the setpoints and temperature set alongside.
+      if (typeof a.hvac_mode === "string" && showsMode(part, a.hvac_mode)) t.systemMode = SYSTEM_MODE_FOR[a.hvac_mode];
       if (typeof a.hvac_action === "string" || a.hvac_action === null) {
         t.thermostatRunningState = { heat: a.hvac_action === "heating", cool: a.hvac_action === "cooling", fan: a.hvac_action === "fan" };
       }
@@ -357,6 +400,34 @@ export function commandFrom(part: BridgePart, c: MatterChange, current: Record<s
       if (m === 0) return { on: false };
       if (m >= 4) return current.on === true ? null : { on: true };
       return { speed_pct: [0, 33, 66, 100][m] };
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Why a change another app made can't be sent to homeCore, when that is why
+ * commandFrom gave nothing (rather than the change being homeCore's own,
+ * reflected back). Null when it isn't refused.
+ */
+export function whyRefused(part: BridgePart, c: MatterChange): string | null {
+  switch (`${c.cluster}.${c.attribute}`) {
+    case "thermostat.systemMode": {
+      const n = num(c.value);
+      const m = MODE_OF[n ?? -1];
+      if (!m) return `Matter mode ${String(c.value)} has no homeCore counterpart`;
+      if (!part.modeWritable) return "its mode can't be set from homeCore";
+      if (!(part.modes ?? []).includes(m)) return `it has no ${m} mode`;
+      return null;
+    }
+    case "thermostat.occupiedHeatingSetpoint":
+      return part.heat ? null : "it has no heating setpoint";
+    case "thermostat.occupiedCoolingSetpoint":
+      return part.cool ? null : "it has no cooling setpoint";
+    case "doorLock.lockState": {
+      const s = num(c.value);
+      return s === 1 || s === 2 ? null : `lock state ${String(c.value)} is neither locked nor unlocked`;
     }
     default:
       return null;

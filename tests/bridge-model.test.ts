@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { clusterState, colorCommand, commandFrom, needsSecurityConfirm, partKey, partsFor, type HomeDevice } from "../src/bridge/model.js";
+import { clusterState, colorCommand, commandFrom, needsSecurityConfirm, partKey, partsFor, whyRefused, type HomeDevice } from "../src/bridge/model.js";
 import { candidates } from "../src/bridge/service.js";
 import { BridgeStore, newPasscode } from "../src/bridge/store.js";
 
@@ -32,6 +32,18 @@ describe("what a homeCore device can be", () => {
 
   it("keeps endpoint ids to what matter.js accepts", () => {
     expect(partKey("Hue.Light/Kitchen #2")).toBe("hc_hue_light_kitchen_2");
+  });
+
+  it("gives a climate sensor with a long id two parts with different keys", () => {
+    // 60 characters as a key already: the humidity part's suffix was cut off,
+    // and two endpoints with one id can't both be on the bridge.
+    const id = "hue.001788fffe6841b3_019f9c7b-e17d-4bf0-86c6-30610690fd62";
+    const parts = partsFor({ ...dev("sensor", { temperature: 21, humidity: 40 }), device_id: id }, "x") as { key: string }[];
+    expect(parts).toHaveLength(2);
+    expect(parts[0].key).toBe(partKey(id));
+    expect(parts[1].key).not.toBe(parts[0].key);
+    expect(parts[1].key.length).toBeLessThanOrEqual(60);
+    expect(parts[1].key.endsWith("_rh")).toBe(true);
   });
 });
 
@@ -176,10 +188,46 @@ describe("thermostats", () => {
     expect(partsFor(dev("thermostat", { temperature: 20 }), "x")).toEqual({ reason: "It has no setpoint." });
   });
 
+  it("keeps an auto thermostat's setpoints 2 °C apart, in Matter's tenths, with limits that allow it", async () => {
+    const { thermostatConfig } = await import("../src/bridge/bridge.js");
+    const { features, state } = thermostatConfig(part(dual));
+    expect(features).toEqual(["Heating", "Cooling", "AutoMode"]);
+    // matter.js reads MinSetpointDeadBand in 0.1 °C: 20 is 2 °C, 2 was 0.2 °C.
+    expect(state.minSetpointDeadBand).toBe(20);
+    expect(thermostatConfig(part(mysa)).state).not.toHaveProperty("minSetpointDeadBand");
+    // A device whose two ranges are the same is narrowed so the ends are 2 °C apart.
+    const same = dev("thermostat", { heat_setpoint: 20, cool_setpoint: 24, hvac_mode: "auto" }, {
+      schema: { attributes: { heat_setpoint: { min: 5, max: 35 }, cool_setpoint: { min: 5, max: 35 }, hvac_mode: { options: ["heat", "cool", "auto"] } } },
+    });
+    expect(part(same)).toMatchObject({ heatLimits: [5, 33], coolLimits: [7, 35] });
+  });
+
   it("shows temperatures and setpoints in hundredths, within the device's limits", () => {
     expect(clusterState(part(mysa), mysa.attributes)).toEqual({ thermostat: { localTemperature: 2244, occupiedHeatingSetpoint: 2610, systemMode: 4 } });
     expect(clusterState(part(nuheat), { ...nuheat.attributes, setpoint: 40 }).thermostat).toMatchObject({ occupiedHeatingSetpoint: 3000 });
     expect(clusterState(part(dual), { hvac_action: "cooling" }).thermostat).toEqual({ thermostatRunningState: { heat: false, cool: true, fan: false } });
+  });
+
+  it("leaves out a mode Matter would refuse, so the setpoints still show", () => {
+    // Mysa heats only: cool would fail the whole thermostat set in matter.js.
+    expect(clusterState(part(mysa), { ...mysa.attributes, hvac_mode: "cool" })).toEqual({ thermostat: { localTemperature: 2244, occupiedHeatingSetpoint: 2610 } });
+    // Both, but no auto mode declared: no AutoMode feature, so no auto.
+    const noAuto = dev("thermostat", { heat_setpoint: 20, cool_setpoint: 26, hvac_mode: "auto" }, {
+      schema: { attributes: { hvac_mode: { writable: true, options: ["off", "heat", "cool"] } } },
+    });
+    expect(clusterState(part(noAuto), noAuto.attributes).thermostat).not.toHaveProperty("systemMode");
+    expect(clusterState(part(dual), { hvac_mode: "auto" }).thermostat).toEqual({ systemMode: 1 });
+    expect(clusterState(part(mysa), { hvac_mode: "fan_only" }).thermostat).toEqual({ systemMode: 7 });
+  });
+
+  it("says why it refuses a change, and not for one homeCore already has", () => {
+    const mode = (value: number) => ({ cluster: "thermostat", attribute: "systemMode", value });
+    expect(whyRefused(part(nuheat), mode(0))).toMatch(/can't be set/);
+    expect(whyRefused(part(mysa), mode(3))).toBe("it has no cool mode");
+    expect(whyRefused(part(mysa), mode(9))).toMatch(/no homeCore counterpart/);
+    expect(whyRefused(part(mysa), { cluster: "thermostat", attribute: "occupiedCoolingSetpoint", value: 2400 })).toBe("it has no cooling setpoint");
+    expect(whyRefused(part(mysa), mode(4))).toBeNull();
+    expect(whyRefused(part(mysa), { cluster: "thermostat", attribute: "occupiedHeatingSetpoint", value: 2610 })).toBeNull();
   });
 
   it("sends setpoints and modes back under the device's own names", () => {
@@ -226,5 +274,41 @@ describe("a damaged bridge.json", () => {
     expect(store.get()).toMatchObject({ enabled: false, devices: {} });
     expect(said[0]).toMatch(/could not be read/);
     expect(readdirSync(join(dir, "data")).some((f) => f.startsWith("bridge.json.corrupt-"))).toBe(true);
+  });
+});
+
+describe("a device homeCore added after the snapshot", () => {
+  it("is shared with its schema, which device_added doesn't carry, not with a guess from its state", async () => {
+    const { BridgeService } = await import("../src/bridge/service.js");
+    const dir = mkdtempSync(join(tmpdir(), "hcm-svc-"));
+    const svc = new BridgeService(dir, "plugin.matter", () => {}) as any;
+    const events = svc.home.events;
+    const schema = { attributes: { heat_setpoint: { writable: true, min: 5, max: 35 }, hvac_mode: { writable: true, options: ["off", "heat"] } } };
+    const fetched: string[] = [];
+    svc.home = { schema: async (id: string) => (fetched.push(id), schema), pause: () => {}, close: () => {} };
+    const shared: unknown[][] = [];
+    svc.bridge = { share: async (d: HomeDevice, parts: unknown[]) => shared.push([d, parts]), unshare: async () => {} };
+    svc.store.setEnabled(true);
+    events.onSnapshot([]);
+    await new Promise((r) => setTimeout(r, 0));
+    events.onDevice(dev("thermostat", { heat_setpoint: 21, hvac_mode: "heat" }));
+    await svc.share("thermostat.1", true, false, "test");
+    expect(fetched).toEqual(["thermostat.1"]);
+    expect(shared[0][1]).toMatchObject([{ heatLimits: [5, 35], modes: ["off", "heat"] }]);
+    // A metadata change keeps it.
+    events.onDevice(dev("thermostat", { heat_setpoint: 21, hvac_mode: "heat" }, { name: "Hall" }));
+    expect(svc.devices.get("thermostat.1").schema).toEqual(schema);
+  });
+
+  it("is not shared when homeCore can't say what it can do", async () => {
+    const { BridgeService } = await import("../src/bridge/service.js");
+    const svc = new BridgeService(mkdtempSync(join(tmpdir(), "hcm-svc-")), "plugin.matter", () => {}) as any;
+    const events = svc.home.events;
+    svc.home = { schema: async () => { throw new Error("homeCore answered 500"); } };
+    svc.bridge = { share: async () => {}, unshare: async () => {} };
+    svc.store.setEnabled(true);
+    events.onDevice(dev("thermostat", { heat_setpoint: 21 }));
+    await expect(svc.share("thermostat.1", true, false, "test")).rejects.toThrow(/Could not read what thermostat.1 can do.*500/);
+    expect(svc.store.get().devices).toEqual({});
   });
 });

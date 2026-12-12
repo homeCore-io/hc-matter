@@ -21,6 +21,8 @@ export interface HomeEvents {
 
 // TRANSITION(plugin-identity): device_renamed goes with core's device renames.
 const TYPES = ["device_state_changed", "device_availability_changed", "device_added", "device_metadata_changed", "device_removed", "device_renamed"];
+/** How often the stream to homeCore is pinged; a ping unanswered by the next one ends it. */
+const HEARTBEAT_MS = 30_000;
 
 export class HomeLink {
   private ws: WebSocket | null = null;
@@ -48,21 +50,41 @@ export class HomeLink {
     const wsUrl = `${url.replace(/^http/, "ws")}/events/stream?snapshot=true&type=${TYPES.join(",")}&token=${encodeURIComponent(key)}`;
     const ws = new WebSocket(wsUrl);
     this.ws = ws;
+    // A stream that dies without closing (a host that went away, a NAT that
+    // forgot it) would leave the bridge showing old state for good: ping, and
+    // start again when a ping goes unanswered.
+    let alive = true;
+    let beat: NodeJS.Timeout | null = null;
+    ws.on("pong", () => {
+      alive = true;
+    });
     ws.on("open", () => {
       this.backoff = 1000;
       this.log("info", "bridge: following homeCore's devices");
+      beat = setInterval(() => {
+        if (!alive) {
+          this.log("warn", `bridge: homeCore's stream stopped answering; connecting again`);
+          ws.terminate();
+          return;
+        }
+        alive = false;
+        ws.ping();
+      }, HEARTBEAT_MS);
+      beat.unref?.();
     });
     ws.on("message", (raw) => {
       let e: Record<string, unknown>;
       try {
         e = JSON.parse(raw.toString());
-      } catch {
+      } catch (err) {
+        this.log("warn", `bridge: homeCore sent an event that isn't JSON, skipped: ${(err as Error).message}`);
         return;
       }
       this.dispatch(e);
     });
     ws.on("error", (err) => this.log("debug", `bridge: homeCore stream: ${err.message}`));
     ws.on("close", (code) => {
+      if (beat) clearInterval(beat);
       if (this.ws !== ws) return;
       this.ws = null;
       if (this.closed) return;
@@ -122,6 +144,21 @@ export class HomeLink {
     return Array.isArray(list)
       ? list.filter((r): r is { from: string; to: string } => typeof r?.from === "string" && typeof r?.to === "string")
       : [];
+  }
+
+  /**
+   * A device's schema: what each attribute is, its limits and options. The
+   * snapshot carries it; device_added does not. Null when it has none.
+   */
+  async schema(deviceId: string): Promise<HomeDevice["schema"]> {
+    if (!this.access) throw new Error("no access to homeCore yet");
+    const res = await fetch(`${this.access.url}/devices/${encodeURIComponent(deviceId)}/schema`, {
+      headers: { Authorization: `Bearer ${this.access.key}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`homeCore answered ${res.status}`);
+    return (await res.json()) as HomeDevice["schema"];
   }
 
   /** Command a device, as the other app asked. */

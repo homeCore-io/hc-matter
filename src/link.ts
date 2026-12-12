@@ -38,6 +38,9 @@ export function parseNodeId(id: string | number | bigint): number | bigint {
   return Number.isSafeInteger(n) ? n : BigInt(id);
 }
 
+const LIVENESS_EVERY_MS = 60_000;
+const LIVENESS_TIMEOUT_MS = 20_000;
+
 export class MatterLink {
   client: MatterClient | null = null;
   /** A connection being made: a second attempt meanwhile would leak one. */
@@ -45,6 +48,8 @@ export class MatterLink {
   private retry: NodeJS.Timeout | null = null;
   private backoff = 500;
   private closed = false;
+  /** Asks the connected server something small now and then: a hung one closes nothing. */
+  private beat: NodeJS.Timeout | null = null;
 
   constructor(private readonly socket: string, private readonly log: Log, private readonly events: LinkEvents) {}
 
@@ -87,6 +92,7 @@ export class MatterLink {
         if (this.closed) return client.disconnect();
         this.client = client;
         this.backoff = 500;
+        this.watch(client);
         const info = client.serverInfo;
         this.log("info", `connected to ${info.sdk_version}, schema ${info.schema_version}, fabric ${String(info.compressed_fabric_id)}`);
         this.events.onNodes(Object.values(client.nodes).map(nodeDataOf));
@@ -103,9 +109,41 @@ export class MatterLink {
       });
   }
 
+  /**
+   * A server that hangs keeps its socket open, and the link would wait on it
+   * for good, every command timing out. Ask it something small each minute;
+   * no answer is a lost connection, and the link connects again.
+   */
+  private watch(client: MatterClient): void {
+    if (this.beat) clearInterval(this.beat);
+    let asking = false;
+    this.beat = setInterval(() => {
+      if (this.client !== client || asking) return;
+      asking = true;
+      client
+        .fetchServerInfo(LIVENESS_TIMEOUT_MS)
+        .catch((e: Error) => {
+          if (this.client !== client) return;
+          this.log("warn", `matter-server did not answer (${e.message}); connecting again`);
+          this.lost(client);
+          try {
+            client.disconnect();
+          } catch {
+            // Already closed: that is what was wanted.
+          }
+        })
+        .finally(() => {
+          asking = false;
+        });
+    }, LIVENESS_EVERY_MS);
+    this.beat.unref?.();
+  }
+
   private lost(client: MatterClient): void {
     if (this.client !== client) return;
     this.client = null;
+    if (this.beat) clearInterval(this.beat);
+    this.beat = null;
     this.log("warn", "lost the connection to matter-server");
     this.events.onDown();
     this.schedule();
@@ -123,6 +161,8 @@ export class MatterLink {
   close(): void {
     this.closed = true;
     if (this.retry) clearTimeout(this.retry);
+    if (this.beat) clearInterval(this.beat);
+    this.beat = null;
     const c = this.client;
     this.client = null;
     c?.disconnect();

@@ -4,7 +4,7 @@
 // Everything goes through the plugin's own actions (src/admin.ts in the
 // plugin) via `host` (core/sdk/ui/index.d.ts): nothing here talks Matter.
 
-import { filterCandidates, joinPieces, sha256Hex, formatManualCode, looksLikeCode, pairingView, qrSvg, timeLeft, updateWords, vendorName } from './lib.js';
+import { devicesKey, filterCandidates, joinPieces, sha256Hex, formatManualCode, looksLikeCode, pairingView, qrSvg, timeLeft, updateWords, vendorName } from './lib.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -49,6 +49,7 @@ class MatterPage extends HTMLElement {
 	#candidates = [];
 	#bridgeNote = null;
 	#bridgeBusy = false;
+	#nodesError = null;
 
 	constructor() {
 		super();
@@ -62,17 +63,40 @@ class MatterPage extends HTMLElement {
 		own.replaceSync(STYLE);
 		this.shadowRoot.adoptedStyleSheets = [h.theme.sheet, own];
 		this.#skeleton();
-		this.#stopDevices?.();
-		// A device's name or availability changed: the node list shows both.
-		this.#stopDevices = h.devices.subscribe(() => this.#refreshSoon());
+		this.#follow();
 		this.#refresh();
 	}
 	get host() {
 		return this.#host;
 	}
 
+	/**
+	 * A device's name, room or availability changed: the node list shows
+	 * them. Only those: a reading (a power-metering plug's, every few seconds)
+	 * changes nothing here, and asking the plugin again on each one was a storm.
+	 */
+	#follow() {
+		this.#stopDevices?.();
+		let key = null;
+		this.#stopDevices = this.#host.devices.subscribe((list) => {
+			const next = devicesKey(list);
+			const first = key === null;
+			if (next === key) return;
+			key = next;
+			// The first call is now, with what #refresh is about to read.
+			if (!first) this.#refreshSoon();
+		});
+	}
+
 	connectedCallback() {
+		clearInterval(this.#tick);
 		this.#tick = setInterval(() => this.#tickShares(), 1000);
+		// Put back on the page after being taken off: follow the devices again,
+		// and catch up on what changed meanwhile.
+		if (this.#host && !this.#stopDevices) {
+			this.#follow();
+			this.#refresh();
+		}
 	}
 	disconnectedCallback() {
 		clearInterval(this.#tick);
@@ -87,6 +111,8 @@ class MatterPage extends HTMLElement {
 		const [status, nodes] = await Promise.all([h.action('server_status'), h.action('nodes')]);
 		this.#status = status.ok ? status.data : { connected: false, error: status.error };
 		if (nodes.ok) this.#nodes = nodes.data.nodes ?? [];
+		// Kept as last read, and said: not a list that quietly stops changing.
+		this.#nodesError = nodes.ok ? null : nodes.error;
 		this.#drawStatus();
 		this.#drawNodes();
 		await this.#refreshBridge();
@@ -101,9 +127,14 @@ class MatterPage extends HTMLElement {
 			if (c.ok) {
 				this.#candidates = c.data.devices ?? [];
 				this.#bridgeNote = c.data.note ?? null;
+			} else {
+				// Said, not an empty list that reads as nothing to share.
+				this.#candidates = [];
+				this.#bridgeNote = { error: true, text: `Could not list the devices: ${c.error}` };
 			}
 		} else {
 			this.#candidates = [];
+			this.#bridgeNote = null;
 		}
 		this.#drawBridge();
 	}
@@ -239,11 +270,12 @@ class MatterPage extends HTMLElement {
 		const count = this.shadowRoot.getElementById('count');
 		if (!el) return;
 		count.textContent = this.#nodes.length ? String(this.#nodes.length) : '';
+		const err = this.#nodesError ? `<p class="error">Could not read the paired devices: ${esc(this.#nodesError)}</p>` : '';
 		if (!this.#nodes.length) {
-			el.innerHTML = '<p class="quiet">Nothing paired yet.</p>';
+			el.innerHTML = err || '<p class="quiet">Nothing paired yet.</p>';
 			return;
 		}
-		el.innerHTML = this.#nodes.map((n) => this.#nodeHtml(n)).join('');
+		el.innerHTML = err + this.#nodes.map((n) => this.#nodeHtml(n)).join('');
 	}
 
 	#nodeHtml(n) {
@@ -359,7 +391,8 @@ class MatterPage extends HTMLElement {
 		const rows = this.shadowRoot.getElementById('bridge-rows');
 		if (!rows) return;
 		if (this.#bridgeNote) {
-			rows.innerHTML = `<p class="quiet">${esc(this.#bridgeNote)}</p>`;
+			const n = this.#bridgeNote;
+			rows.innerHTML = n.error ? `<p class="error">${esc(n.text)}</p>` : `<p class="quiet">${esc(n)}</p>`;
 			return;
 		}
 		const find = this.shadowRoot.getElementById('bridge-find').value;

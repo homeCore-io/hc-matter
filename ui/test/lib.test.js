@@ -1,7 +1,7 @@
 // The screen's logic, on the built modules (npm run build first).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatManualCode, looksLikeCode, pairingView, qrSvg, timeLeft, updateWords } from '../dist/lib.js';
+import { devicesKey, formatManualCode, looksLikeCode, pairingView, qrSvg, timeLeft, updateWords } from '../dist/lib.js';
 
 test('prints manual codes the way Matter does', () => {
 	assert.equal(formatManualCode('34970112332'), '3497-011-2332');
@@ -72,3 +72,12 @@ test('puts a backup back together from its pieces, in any order, and knows when 
 
 import { createHash } from 'node:crypto';
 function require_sha(b) { return createHash('sha256').update(b).digest('hex'); }
+
+test('refreshes for a rename or a device going away, not for a reading', () => {
+	const plug = { device_id: 'matter.a', name: 'Plug', available: true, room: null, attributes: { power_w: 10 } };
+	const key = devicesKey([plug]);
+	assert.equal(devicesKey([{ ...plug, attributes: { power_w: 12 } }]), key);
+	assert.notEqual(devicesKey([{ ...plug, name_override: 'Kettle' }]), key);
+	assert.notEqual(devicesKey([{ ...plug, available: false }]), key);
+	assert.notEqual(devicesKey([]), key);
+});

@@ -76,6 +76,8 @@ export class FirmwareWatch {
     private readonly check: () => Promise<void>,
     private readonly firstMs = FIRST_CHECK_MS,
     private readonly everyMs = CHECK_EVERY_MS,
+    /** A check that failed as a whole: said, and the next one tries again. */
+    private readonly onError: (e: Error) => void = () => {},
   ) {}
 
   start(): void {
@@ -95,9 +97,10 @@ export class FirmwareWatch {
       this.running = true;
       try {
         await this.check();
-      } catch {
+      } catch (e) {
         // Nothing is listening for this promise; a check that throws must not
-        // end the process. The next one tries again.
+        // end the process. Said, and the next one tries again.
+        this.onError(e as Error);
       } finally {
         this.running = false;
       }

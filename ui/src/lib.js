@@ -126,3 +126,16 @@ export async function sha256Hex(bytes) {
 	const d = await crypto.subtle.digest('SHA-256', bytes);
 	return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+/**
+ * What the page shows of the plugin's devices: their names, rooms and
+ * whether they answer. The same key means nothing the page shows changed: a
+ * reading (a plug's power, every few seconds) is no reason to ask again.
+ */
+export function devicesKey(devices) {
+	return JSON.stringify(
+		(devices ?? [])
+			.map((d) => [d.device_id, d.name ?? null, d.name_override ?? null, d.available !== false, d.room ?? null])
+			.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+	);
+}

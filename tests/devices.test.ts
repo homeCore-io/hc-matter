@@ -134,6 +134,13 @@ describe("commands", () => {
     expect(plan("Desk Lamp", { brightness_pct: 0 }).ops).toEqual([{ op: "command", endpoint: 2, cluster: 6, command: "off" }]);
   });
 
+  it("turns off and keeps the brightness asked with it for next time, rather than dropping it", () => {
+    expect(plan("Desk Lamp", { on: false, brightness_pct: 50 }).ops).toEqual([
+      { op: "command", endpoint: 2, cluster: 6, command: "off" },
+      { op: "command", endpoint: 2, cluster: 8, command: "moveToLevel", payload: { level: 127, transitionTime: 0, optionsMask: 1, optionsOverride: 1 } },
+    ]);
+  });
+
   it("changes colour first, even while off, then the level", () => {
     const ops = plan("Desk Lamp", { on: true, color_temp: 4000 }).ops;
     expect(ops.map((o) => (o.op === "command" ? o.command : o.op))).toEqual(["moveToColorTemperature", "on"]);
@@ -179,6 +186,12 @@ describe("commands", () => {
     expect(plan("Sink Leak", { action: "explode" }).error).toMatch(/no action explode/);
   });
 
+  it("says which keys it left out: a plug takes no brightness, though lights share its trait", () => {
+    expect(plan("Kettle Plug", { on: true, brightness_pct: 50 })).toMatchObject({ ignored: ["brightness_pct"], ops: [{ command: "on" }] });
+    expect(plan("Kettle Plug", { brightness_pct: 50 }).error).toMatch(/cannot be set: brightness_pct/);
+    expect(plan("Desk Lamp", { on: true, brightness_pct: 50, transition_ms: 100 }).ignored).toEqual([]);
+  });
+
   it("ignores the command's metadata", () => {
     expect(plan("Kettle Plug", { on: false, _hc: { command: { source: "x" } } })).toEqual({
       ops: [{ op: "command", endpoint: 3, cluster: 6, command: "off" }], ignored: [],
@@ -214,6 +227,54 @@ describe("a plain node", () => {
     expect(withUid.id).toMatch(/^matter\.[0-9a-f]{12}_1$/);
     expect(stateOf(node, d)).toMatchObject({ open: true, battery_pct: 100, battery_low: true, vendor: "Acme" });
     expect(devicesTouchedBy(node, [d], "0/47/12")).toEqual([d]);
+  });
+
+  it("reports a hue and saturation light's colour as the xy it declares", () => {
+    const node: NodeData = {
+      node_id: 8, available: true, is_bridge: false,
+      attributes: {
+        "0/40/3": "Strip",
+        "1/29/0": [{ "0": 0x010d, "1": 1 }],
+        "1/29/1": [29, 6, 8, 768],
+        "1/6/0": true,
+        "1/8/0": 254,
+        "1/768/65532": 1,
+        "1/768/8": 0,
+        "1/768/0": 0,
+        "1/768/1": 254,
+      },
+    };
+    const [d] = devicesOf(node);
+    expect(d.schema.attributes.color_xy).toMatchObject({ writable: true });
+    const xy = stateOf(node, d).color_xy as { x: number; y: number };
+    expect(xy.x).toBeCloseTo(0.64, 2);
+    expect(xy.y).toBeCloseTo(0.33, 2);
+    // In colour temperature mode it has no xy to report.
+    expect(stateOf({ ...node, attributes: { ...node.attributes, "1/768/8": 2 } }, d).color_xy).toBeNull();
+  });
+
+  it("offers the thermostat modes it can be in, and refuses those its features rule out", () => {
+    const ac = (types: number[], clusters: number[], mode: number): NodeData => ({
+      node_id: 9, available: true, is_bridge: false,
+      attributes: {
+        "0/40/3": "AC",
+        "1/29/0": types.map((t) => ({ "0": t, "1": 1 })),
+        "1/29/1": [29, 513, ...clusters],
+        "1/513/65532": 2,
+        "1/513/28": mode,
+        "1/513/17": 2400,
+      },
+    });
+    const options = (n: NodeData) => devicesOf(n)[0].schema.attributes.hvac_mode.options!.map((o) => o.value);
+    // A cooling-only room air conditioner with a fan.
+    expect(options(ac([0x0072, 0x0301], [514], 3))).toEqual(["off", "cool", "fan_only", "dry"]);
+    // A plain thermostat with a fan, in a mode Matter has but it doesn't list.
+    expect(options(ac([0x0301], [514], 8))).toEqual(["off", "cool", "fan_only", "dry"]);
+    expect(options(ac([0x0301], [], 3))).toEqual(["off", "cool"]);
+    const n = ac([0x0301], [], 3);
+    expect(commandFor(n, devicesOf(n)[0], { hvac_mode: "heat" }).error).toMatch(/no heat mode/);
+    expect(commandFor(n, devicesOf(n)[0], { hvac_mode: "auto" }).error).toMatch(/no auto mode/);
+    expect(commandFor(n, devicesOf(n)[0], { hvac_mode: "fan_only" }).ops).toHaveLength(1);
   });
 
   it("keeps an endpoint of a type it does not know, as a generic device", () => {
@@ -296,6 +357,13 @@ describe("remotes", () => {
     expect(stateOf(n, d)).toMatchObject({ button_1: 2 });
     expect(buttonPatches(d, 1, 0, { newPosition: 1 })).toEqual([{ button_1: 1, last_button: 1 }]);
   });
+
+  it("follow a latching switch's position on any of its buttons, not only the first", () => {
+    const n: NodeData = { node_id: 7, available: true, is_bridge: false, attributes: { "0/40/3": "Rocker", "0/40/18": "rocker-1", ...sw(1, 1), ...sw(2, 1) } };
+    const [d] = devicesOf(n);
+    expect(d.buttons).toEqual([1, 2]);
+    expect(devicesTouchedBy(n, [d], "2/59/1")).toEqual([d]);
+  });
 });
 
 describe("smoke and CO alarms, and air quality", () => {
@@ -339,5 +407,35 @@ describe("smoke and CO alarms, and air quality", () => {
     expect(particulateUgm3(12, 4)).toBe(12);
     expect(particulateUgm3(12000, 5)).toBe(12);
     expect(particulateUgm3(5, 0)).toBeNull();
+  });
+});
+
+describe("a lock with a door sensor", () => {
+  const lock = (doorState: number): NodeData => ({
+    node_id: 12, available: true, is_bridge: false,
+    attributes: { "0/40/3": "Back door", "1/29/0": [{ "0": 0x000a, "1": 1 }], "1/29/1": [29, 257], "1/257/65532": 1 << 5, "1/257/0": 1, "1/257/3": doorState },
+  });
+
+  it("reads a door forced open as open", () => {
+    const [d] = devicesOf(lock(3));
+    expect(stateOf(lock(0), d)).toMatchObject({ open: true });
+    expect(stateOf(lock(1), d)).toMatchObject({ open: false });
+    expect(stateOf(lock(3), d)).toMatchObject({ open: true });
+    expect(stateOf(lock(5), d)).toMatchObject({ open: true });
+  });
+});
+
+describe("mounted controls", () => {
+  const mounted = (type: number): NodeData => ({
+    node_id: 11, available: true, is_bridge: false,
+    attributes: { "0/40/3": "Wall control", "1/29/0": [{ "0": type, "1": 1 }], "1/29/1": [29, 6, 8], "1/6/0": true, "1/8/0": 127 },
+  });
+
+  it("knows Mounted On/Off Control (0x010F) as a switch and Mounted Dimmable Load Control (0x0110) as a dimmer", () => {
+    const [onOff] = devicesOf(mounted(0x010f));
+    expect(onOff).toMatchObject({ kind: "switch", matterType: "Mounted On/Off Control" });
+    const [dimmer] = devicesOf(mounted(0x0110));
+    expect(dimmer).toMatchObject({ kind: "light", matterType: "Mounted Dimmable Load Control" });
+    expect(stateOf(mounted(0x0110), dimmer)).toMatchObject({ on: true, brightness_pct: 50 });
   });
 });

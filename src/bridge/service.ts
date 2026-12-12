@@ -139,7 +139,8 @@ export class BridgeService {
       },
       onDevice: (d) => {
         const known = this.devices.get(d.device_id);
-        this.devices.set(d.device_id, { ...known, ...d });
+        // The event has no schema: keep the one the snapshot gave.
+        this.devices.set(d.device_id, { ...known, ...d, schema: d.schema ?? known?.schema });
         if (this.store.get().devices[d.device_id]) void this.placeOrSay(d.device_id);
       },
       onRemoved: (id) => {
@@ -158,6 +159,7 @@ export class BridgeService {
   /** Run one lifecycle step after the others. */
   private serial<T>(f: () => Promise<T>): Promise<T> {
     const next = this.queue.then(f, f);
+    // The caller has the step's failure (next); the queue only needs to go on.
     this.queue = next.catch(() => {});
     return next;
   }
@@ -242,8 +244,32 @@ export class BridgeService {
     for (const id of Object.keys(this.store.get().devices)) await this.placeOrSay(id);
   }
 
+  /**
+   * The device with its schema. One homeCore added since the snapshot came
+   * without it (device_added carries none), and without it a thermostat is
+   * shared with only the mode it is in now and made-up limits: read it.
+   */
+  private async withSchema(id: string): Promise<HomeDevice | undefined> {
+    const d = this.devices.get(id);
+    if (!d || d.schema) return d;
+    const schema = await this.home.schema(id);
+    // Changed meanwhile (removed, or a snapshot came): that is what is known now.
+    const now = this.devices.get(id);
+    if (!now) return undefined;
+    if (now.schema) return now;
+    const full = { ...now, schema };
+    this.devices.set(id, full);
+    return full;
+  }
+
   /** place, from an event: nobody waits for it, so it says what failed. */
   private async placeOrSay(id: string): Promise<void> {
+    try {
+      await this.withSchema(id);
+    } catch (e) {
+      // Shown as it is known; the next snapshot (on reconnecting) has it.
+      this.log("warn", `bridge: could not read ${id}'s schema from homeCore, so it is shown with what its state says: ${describe(e)}`);
+    }
     try {
       await this.place(id);
     } catch (e) {
@@ -348,7 +374,13 @@ export class BridgeService {
       this.log("info", `bridge: ${who} stopped sharing ${id}`);
       return { device_id: id, shared: false };
     }
-    const d = this.devices.get(id);
+    if (!this.devices.has(id)) throw new Error(`homeCore has no device ${id}`);
+    let d: HomeDevice | undefined;
+    try {
+      d = await this.withSchema(id);
+    } catch (e) {
+      throw new Error(`Could not read what ${id} can do from homeCore, so it was not shared: ${describe(e)}`);
+    }
     if (!d) throw new Error(`homeCore has no device ${id}`);
     const parts = partsFor(d, this.pluginId);
     if (!Array.isArray(parts)) throw new Error(`${homeName(d)} can't be shared: ${parts.reason}`);

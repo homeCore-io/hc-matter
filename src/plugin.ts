@@ -23,6 +23,8 @@ import { MatterServerProcess, type Log, type LogLevel } from "./server.js";
 /** State that follows a command within this long is reported as its result. */
 const CAUSE_WINDOW_MS = 5_000;
 const PAIR_TIMEOUT_MS = 5 * 60_000;
+/** The link down this long before the "restarting" notice shows. */
+const RESTART_NOTICE_AFTER_MS = 15_000;
 const LEVEL_RANK: Record<string, number> = { trace: 0, debug: 1, info: 2, warn: 3, error: 4 };
 
 
@@ -39,12 +41,16 @@ export class MatterPlugin extends PluginBase {
   private link: MatterLink;
   private mqttUp = false;
   private serverProblem: PluginNotice | null = null;
+  /** When the link to matter-server went down, while it is. */
+  private linkDownSince: number | null = null;
+  private downTimer: NodeJS.Timeout | null = null;
   /** Nodes are known only once the link has listed them; until then reconcile nothing. */
   private synced = false;
   /** Firmware found for a node, by node id, and the device its alert is on. */
   private readonly updates = new Map<string, FoundUpdate>();
   private readonly alertedOn = new Map<string, string>();
-  private readonly firmware = new FirmwareWatch(() => this.checkAllFirmware());
+  private readonly firmware = new FirmwareWatch(() => this.checkAllFirmware(), undefined, undefined,
+    (e) => this.log("warn", `firmware check failed: ${e.message}; trying again at the next one`));
   /** homeCore's devices shown to other Matter apps. */
   private readonly bridge: BridgeService;
 
@@ -59,10 +65,13 @@ export class MatterPlugin extends PluginBase {
     this.bridge = new BridgeService(dirname(config.matter.storageDir), config.homecore.pluginId, log, () => this.refreshNotices(),
       config.matter.bridgePort);
     this.server = new MatterServerProcess(config.matter, log, {
-      onReady: () => {
+      onReady: () => this.link.connect(),
+      // Not on ready: a server that keeps falling over is ready for a few
+      // seconds each time, and its notice came and went with it.
+      onHealthy: () => {
+        if (!this.serverProblem) return;
         this.serverProblem = null;
         this.refreshNotices();
-        this.link.connect();
       },
       onExit: (code, signal, crashes, lastLines) => {
         if (crashes >= 3) {
@@ -141,7 +150,7 @@ export class MatterPlugin extends PluginBase {
     // onNodes skipped without MQTT happens now.
     if (this.synced) {
       this.reconcileDevices(new Set(this.devices.keys()));
-      for (const id of this.updates.keys()) this.refreshFirmwareAlert(id);
+      this.refreshFirmwareAlerts();
     }
     this.refreshNotices();
   }
@@ -154,12 +163,16 @@ export class MatterPlugin extends PluginBase {
     this.firmware.stop();
     this.link.close();
     // Together: the SDK gives this a second in all.
-    await Promise.all([this.bridge.stop().catch(() => {}), this.server.stop()]);
+    await Promise.all([
+      this.bridge.stop().catch((e) => this.log("warn", `bridge: stopping: ${(e as Error).message}`)),
+      this.server.stop(),
+    ]);
   }
 
   // ── Nodes in, devices out ─────────────────────────────────────────────────
 
   private onNodes(nodes: NodeData[]): void {
+    this.linkDownSince = null;
     this.nodes.clear();
     for (const n of nodes) this.nodes.set(nodeIdOf(n), n);
     const live = new Set<string>();
@@ -169,7 +182,7 @@ export class MatterPlugin extends PluginBase {
     if (this.mqttUp) this.reconcileDevices(live);
     this.synced = true;
     if (this.config.matter.firmwareUpdates) this.firmware.start();
-    for (const id of this.updates.keys()) this.refreshFirmwareAlert(id);
+    this.refreshFirmwareAlerts();
     this.log("info", `${nodes.length} Matter node(s), ${live.size} device(s)`);
     this.refreshNotices();
   }
@@ -274,8 +287,15 @@ export class MatterPlugin extends PluginBase {
 
   private onLinkDown(): void {
     // Not "offline": the devices are as they were; the controller is
-    // restarting. If it stays down, the server notice says so.
-    this.refreshNotices();
+    // restarting. Said only if it stays down a while: a restart that is over
+    // in seconds is not worth a notice that comes and goes.
+    this.linkDownSince ??= Date.now();
+    if (this.downTimer) clearTimeout(this.downTimer);
+    this.downTimer = setTimeout(() => {
+      this.downTimer = null;
+      this.refreshNotices();
+    }, RESTART_NOTICE_AFTER_MS);
+    this.downTimer.unref?.();
   }
 
   // ── Notices ────────────────────────────────────────────────────────────────
@@ -283,7 +303,7 @@ export class MatterPlugin extends PluginBase {
   private refreshNotices(): void {
     const notices: PluginNotice[] = [];
     if (this.serverProblem) notices.push(this.serverProblem);
-    else if (!this.link.connected && this.synced) {
+    else if (!this.link.connected && this.synced && this.linkDownSince !== null && Date.now() - this.linkDownSince >= RESTART_NOTICE_AFTER_MS) {
       notices.push(PluginNotice.warning("matter_server_restarting", "The Matter server is restarting; device state may be a little behind."));
     }
     if (this.synced && this.nodes.size === 0) {
@@ -319,19 +339,33 @@ export class MatterPlugin extends PluginBase {
 
   // ── Commands ───────────────────────────────────────────────────────────────
 
-  onCommand(deviceId: string, payload: Record<string, unknown>): void {
-    void this.command(deviceId, payload);
+  onCommand(deviceId: string, payload: Record<string, unknown>): Promise<void> {
+    // Returned: the SDK counts a command whose handling fails as dropped.
+    return this.command(deviceId, payload);
   }
 
   private async command(deviceId: string, payload: Record<string, unknown>): Promise<void> {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      this.log("warn", `${deviceId}: a command must be an object, not ${JSON.stringify(payload)}`);
+      return this.publishCommandResult(deviceId, false, { code: "invalid", message: "A command is an object: {\"on\": true} or {\"action\": …}." });
+    }
     const d = this.devices.get(deviceId);
     const node = d && this.nodes.get(d.nodeId);
     const client = this.link.client;
-    if (!d || !node) return this.log("warn", `command for ${deviceId}, which is not a Matter device here`);
+    if (!d || !node) {
+      this.log("warn", `command for ${deviceId}, which is not a Matter device here`);
+      return this.publishCommandResult(deviceId, false, { code: "unavailable", message: "This Matter device is not known to the plugin (yet); try again in a moment." });
+    }
     const plan = commandFor(node, d, payload);
-    if (plan.ignored.length) this.log("debug", `${deviceId}: ignoring ${plan.ignored.join(", ")}`);
-    if (plan.error) return this.log("warn", `${deviceId}: ${plan.error}`);
-    if (!client) return this.log("warn", `${deviceId}: the Matter server is not connected; command dropped`);
+    if (plan.ignored.length) this.log("warn", `${deviceId}: ignoring ${plan.ignored.join(", ")}, which it has nothing to do with`);
+    if (plan.error) {
+      this.log("warn", `${deviceId}: ${plan.error}`);
+      return this.publishCommandResult(deviceId, false, { code: "invalid", message: plan.error });
+    }
+    if (!client) {
+      this.log("warn", `${deviceId}: the Matter server is not connected; command dropped`);
+      return this.publishCommandResult(deviceId, false, { code: "unavailable", message: "The Matter server is not running; try again in a moment." });
+    }
     this.causes.set(deviceId, { payload, until: Date.now() + CAUSE_WINDOW_MS });
     try {
       for (const op of plan.ops) await this.send(client, node.node_id, op);
@@ -342,7 +376,12 @@ export class MatterPlugin extends PluginBase {
       this.causes.delete(deviceId);
       this.published.delete(deviceId);
       this.publishChanges(d, node);
+      return this.publishCommandResult(deviceId, false, { code: "refused", message: `${d.name} did not take it: ${(e as Error).message}` });
     }
+    // The device took it. Say so: an action such as identify changes no state
+    // that would confirm it. And what of it was left out, rather than an ok
+    // that reads as all of it.
+    this.publishCommandResult(deviceId, true, plan.ignored.length ? { message: `Ignored ${plan.ignored.join(", ")}: ${d.name} has nothing to do with it.` } : undefined);
   }
 
   private async send(client: NonNullable<MatterLink["client"]>, nodeId: number | bigint, op: MatterOp): Promise<void> {
@@ -442,6 +481,7 @@ export class MatterPlugin extends PluginBase {
     const client = this.link.client;
     if (!client || !this.config.matter.firmwareUpdates) return;
     let found = 0;
+    let failed = 0;
     for (const [nodeId, node] of [...this.nodes]) {
       if (!node.available) continue;
       try {
@@ -449,25 +489,39 @@ export class MatterPlugin extends PluginBase {
         this.recordUpdate(nodeId, v);
         if (v) found += 1;
       } catch (e) {
-        this.log("debug", `firmware check for Matter node ${nodeId} failed: ${(e as Error).message}`);
+        failed += 1;
+        this.log("warn", `firmware check for Matter node ${nodeId} failed: ${(e as Error).message}`);
       }
     }
-    this.log("info", `firmware checked for ${this.nodes.size} Matter node(s); ${found} with an update`);
+    this.log("info", `firmware checked for ${this.nodes.size} Matter node(s); ${found} with an update${failed ? `, ${failed} could not be asked` : ""}`);
   }
 
   private recordUpdate(nodeId: string, v: { software_version: number; software_version_string: string } | null): void {
     if (v) this.updates.set(nodeId, { version: v.software_version, version_string: v.software_version_string });
     else this.updates.delete(nodeId);
-    this.refreshFirmwareAlert(nodeId);
+    this.refreshFirmwareAlert(nodeId, true);
   }
 
-  /** Say what is known about a node's firmware: on its first device, or nowhere. */
-  private refreshFirmwareAlert(nodeId: string): void {
+  /** Every node's firmware alert; with checks off, none, whatever an earlier run raised. */
+  private refreshFirmwareAlerts(): void {
+    if (!this.config.matter.firmwareUpdates) {
+      for (const id of this.nodes.keys()) this.refreshFirmwareAlert(id, true);
+    } else {
+      for (const id of this.updates.keys()) this.refreshFirmwareAlert(id);
+    }
+  }
+
+  /**
+   * Say what is known about a node's firmware: on its first device, or nowhere.
+   * `sure`: nothing is to be said (a check found none, or checks are off), so
+   * an alert an earlier run left on its first device (the broker keeps it) goes.
+   */
+  private refreshFirmwareAlert(nodeId: string, sure = false): void {
     if (!this.mqttUp) return;
     const node = this.nodes.get(nodeId);
     const said = node ? firmwareAlert(node, this.updates.get(nodeId) ?? null, this.idFor) : null;
     if (!said) this.updates.delete(nodeId);
-    const before = this.alertedOn.get(nodeId);
+    const before = this.alertedOn.get(nodeId) ?? (sure && node ? devicesOf(node, this.idFor)[0]?.id : undefined);
     if (before && before !== said?.deviceId) this.setAlerts(before, []);
     if (said) {
       this.setAlerts(said.deviceId, [said.alert]);
@@ -492,6 +546,13 @@ export class MatterPlugin extends PluginBase {
   private resumeMatter(): void {
     this.link = this.newLink();
     this.server.resume();
+    // The server's "ready" connects the link, but only a server started
+    // anew says it. One that did not stop in time is still running (or
+    // still stopping) and never will: try now, and the link keeps trying
+    // until one answers.
+    this.link.connect();
+    // Down until it does: said if that takes long.
+    this.onLinkDown();
     this.bridge.resume().catch((e) => this.log("error", `bridge: could not start again: ${(e as Error).message}`));
   }
 
@@ -503,7 +564,7 @@ export class MatterPlugin extends PluginBase {
         return ctx.error("The Matter server didn't pause in time, so no backup was made. Try again.");
       }
       ctx.progress({ percent: 25, message: "Copying the pairings" });
-      file = pack(collect(this.dataDir), this.version);
+      file = pack(collect(this.dataDir, this.config.matter.storageDir), this.version);
     } finally {
       this.resumeMatter();
     }
@@ -528,7 +589,16 @@ export class MatterPlugin extends PluginBase {
       this.resumeMatter();
       throw new Error("The Matter server didn't pause in time, so nothing was restored. Try again.");
     }
-    const aside = apply(this.dataDir, files);
+    let aside: string;
+    try {
+      aside = apply(this.dataDir, files, new Date(), this.config.matter.storageDir);
+    } catch (e) {
+      // Matter must not stay paused: the controller and the bridge run again
+      // on what is there (the previous pairings, put back by apply).
+      this.log("error", `restoring the Matter pairings failed: ${(e as Error).message}`);
+      this.resumeMatter();
+      throw e;
+    }
     this.log("warn", `Matter pairings restored from a backup of ${backup.created} by ${caller?.username ?? "someone"}; the previous ones are in ${aside}. Restarting.`);
     // Start afresh on what was restored: the runtime starts the plugin again.
     setTimeout(() => process.exit(0), 1500).unref();
@@ -591,7 +661,11 @@ export class MatterPlugin extends PluginBase {
         devices: devices.map((d) => ({ id: d.id, name: d.name, type: d.kind })),
       });
     } catch (e) {
-      ctx.error(pairingError(e as Error & { reason?: string; errorCode?: number }));
+      const err = e as Error & { reason?: string; errorCode?: number };
+      // The page gets it in words a person can act on; the log keeps what
+      // matter-server actually said, which those words may leave out.
+      this.log("warn", `pairing failed: ${err.message}${err.reason ? ` (${err.reason})` : ""}`);
+      ctx.error(pairingError(err));
     }
   }
 

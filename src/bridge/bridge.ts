@@ -32,7 +32,7 @@ import { WaterLeakDetectorDevice } from "@matter/main/devices/water-leak-detecto
 import { LightSensorDevice } from "@matter/main/devices/light-sensor";
 import { createHash } from "node:crypto";
 import type { Log } from "../server.js";
-import { clusterState, colorCommand, commandFrom, homeName, type BridgeKind, type BridgePart, type HomeDevice } from "./model.js";
+import { DEADBAND_C, clusterState, colorCommand, commandFrom, hasAutoMode, homeName, whyRefused, type BridgeKind, type BridgePart, type HomeDevice } from "./model.js";
 
 /** The controller (matter-server) has 5540. */
 export const BRIDGE_PORT = 5541;
@@ -110,10 +110,16 @@ function makeEndpoint(part: BridgePart, name: string, uniqueId: string, reachabl
 
 /** A thermostat with the features the homeCore one has: heating, cooling, and auto when it has both. */
 function thermostatEndpoint(part: BridgePart, id: string, bridged: object): AnyEndpoint {
+  const { features, state } = thermostatConfig(part);
+  return new Endpoint(ThermostatDevice.with(B, ThermostatServer.with(...features)), { id, ...bridged, thermostat: state } as any);
+}
+
+/** A thermostat part's features and the state it starts with. Exported for its test. */
+export function thermostatConfig(part: BridgePart): { features: ("Heating" | "Cooling" | "AutoMode")[]; state: Record<string, unknown> } {
   const features: ("Heating" | "Cooling" | "AutoMode")[] = [];
   if (part.heat) features.push("Heating");
   if (part.cool) features.push("Cooling");
-  const auto = !!part.heat && !!part.cool && (part.modes ?? []).includes("auto");
+  const auto = hasAutoMode(part);
   if (auto) features.push("AutoMode");
   const [hLo, hHi] = part.heatLimits ?? [7, 30];
   const [cLo, cHi] = part.coolLimits ?? [16, 32];
@@ -127,8 +133,10 @@ function thermostatEndpoint(part: BridgePart, id: string, bridged: object): AnyE
   };
   if (part.heat) Object.assign(t, { occupiedHeatingSetpoint: c(Math.min(hHi, Math.max(hLo, 20))), absMinHeatSetpointLimit: c(hLo), absMaxHeatSetpointLimit: c(hHi), minHeatSetpointLimit: c(hLo), maxHeatSetpointLimit: c(hHi) });
   if (part.cool) Object.assign(t, { occupiedCoolingSetpoint: c(Math.min(cHi, Math.max(cLo, 26))), absMinCoolSetpointLimit: c(cLo), absMaxCoolSetpointLimit: c(cHi), minCoolSetpointLimit: c(cLo), maxCoolSetpointLimit: c(cHi) });
-  if (auto) t.minSetpointDeadBand = 2;
-  return new Endpoint(ThermostatDevice.with(B, ThermostatServer.with(...features)), { id, ...bridged, thermostat: t } as any);
+  // In tenths of a degree: matter.js multiplies it by ten for its hundredths,
+  // so 2 was 0.2 °C.
+  if (auto) t.minSetpointDeadBand = DEADBAND_C * 10;
+  return { features, state: t };
 }
 
 /** A part's UniqueID: stable, and within Matter's 32 characters. */
@@ -266,7 +274,7 @@ export class MatterBridge {
       try {
         await node.close();
       } catch (e) {
-        this.log("debug", `bridge: closing: ${(e as Error).message}`);
+        this.log("warn", `bridge: closing: ${(e as Error).message}`);
       }
     }
   }
@@ -402,11 +410,19 @@ export class MatterBridge {
     } else {
       const cmd = commandFrom(part, { cluster, attribute, value }, view);
       if (cmd) Object.assign(s.pending, cmd);
-      // Nothing to send: homeCore's own state reflected back, or a change the
-      // device can't take (a mode it has no way to set). Show homeCore's state
-      // again shortly, so the other app is never left showing something false;
-      // for a reflection that changes nothing.
-      else this.resyncSoon(s);
+      else {
+        // Refused, not reflected: the other app's user sees it undone, and
+        // the log says why. No notice: it is one change, put right at once.
+        const why = whyRefused(part, { cluster, attribute, value });
+        if (why) {
+          this.log("warn", `bridge: another app set ${homeName(s.device)}'s ${cluster}.${attribute} to ${JSON.stringify(value)}, which it can't take (${why}); showing homeCore's state again`);
+        }
+        // Nothing to send: homeCore's own state reflected back, or a change
+        // the device can't take. Show homeCore's state again shortly, so the
+        // other app is never left showing something false; for a reflection
+        // that changes nothing.
+        this.resyncSoon(s);
+      }
     }
     this.flushSoon(s);
   }
@@ -474,13 +490,27 @@ export class MatterBridge {
     }
   }
 
-  /** One cluster at a time: a value matter.js refuses spoils only its own cluster, and says so. */
+  /**
+   * One cluster at a time, and when matter.js refuses a cluster's values, one
+   * attribute at a time: a value it refuses spoils only itself, and says so.
+   */
   private async safeSet(endpoint: AnyEndpoint, state: Record<string, unknown>, deviceId: string): Promise<void> {
     for (const [cluster, values] of Object.entries(state)) {
       try {
         await endpoint.set({ [cluster]: values } as any);
       } catch (e) {
-        this.log("warn", `bridge: could not show ${deviceId}'s ${cluster} ${JSON.stringify(values)}: ${(e as Error).message}`);
+        const attrs = values && typeof values === "object" ? Object.entries(values as Record<string, unknown>) : [];
+        if (attrs.length < 2) {
+          this.log("warn", `bridge: could not show ${deviceId}'s ${cluster} ${JSON.stringify(values)}: ${(e as Error).message}`);
+          continue;
+        }
+        for (const [attr, value] of attrs) {
+          try {
+            await endpoint.set({ [cluster]: { [attr]: value } } as any);
+          } catch (e2) {
+            this.log("warn", `bridge: could not show ${deviceId}'s ${cluster}.${attr} ${JSON.stringify(value)}: ${(e2 as Error).message}`);
+          }
+        }
       }
     }
   }
