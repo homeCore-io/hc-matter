@@ -4,7 +4,7 @@
 // Everything goes through the plugin's own actions (src/admin.ts in the
 // plugin) via `host` (core/sdk/ui/index.d.ts): nothing here talks Matter.
 
-import { filterCandidates, joinPieces, sha256Hex, formatManualCode, looksLikeCode, pairingView, qrSvg, timeLeft, updateWords, vendorName } from './lib.js';
+import { devicesKey, filterCandidates, joinPieces, sha256Hex, formatManualCode, looksLikeCode, pairingView, qrSvg, timeLeft, updateWords, vendorName } from './lib.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -62,17 +62,40 @@ class MatterPage extends HTMLElement {
 		own.replaceSync(STYLE);
 		this.shadowRoot.adoptedStyleSheets = [h.theme.sheet, own];
 		this.#skeleton();
-		this.#stopDevices?.();
-		// A device's name or availability changed: the node list shows both.
-		this.#stopDevices = h.devices.subscribe(() => this.#refreshSoon());
+		this.#follow();
 		this.#refresh();
 	}
 	get host() {
 		return this.#host;
 	}
 
+	/**
+	 * A device's name, room or availability changed: the node list shows
+	 * them. Only those: a reading (a power-metering plug's, every few seconds)
+	 * changes nothing here, and asking the plugin again on each one was a storm.
+	 */
+	#follow() {
+		this.#stopDevices?.();
+		let key = null;
+		this.#stopDevices = this.#host.devices.subscribe((list) => {
+			const next = devicesKey(list);
+			const first = key === null;
+			if (next === key) return;
+			key = next;
+			// The first call is now, with what #refresh is about to read.
+			if (!first) this.#refreshSoon();
+		});
+	}
+
 	connectedCallback() {
+		clearInterval(this.#tick);
 		this.#tick = setInterval(() => this.#tickShares(), 1000);
+		// Put back on the page after being taken off: follow the devices again,
+		// and catch up on what changed meanwhile.
+		if (this.#host && !this.#stopDevices) {
+			this.#follow();
+			this.#refresh();
+		}
 	}
 	disconnectedCallback() {
 		clearInterval(this.#tick);
