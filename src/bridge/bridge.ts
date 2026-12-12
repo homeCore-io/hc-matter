@@ -32,7 +32,7 @@ import { WaterLeakDetectorDevice } from "@matter/main/devices/water-leak-detecto
 import { LightSensorDevice } from "@matter/main/devices/light-sensor";
 import { createHash } from "node:crypto";
 import type { Log } from "../server.js";
-import { DEADBAND_C, clusterState, colorCommand, commandFrom, homeName, type BridgeKind, type BridgePart, type HomeDevice } from "./model.js";
+import { DEADBAND_C, clusterState, colorCommand, commandFrom, hasAutoMode, homeName, type BridgeKind, type BridgePart, type HomeDevice } from "./model.js";
 
 /** The controller (matter-server) has 5540. */
 export const BRIDGE_PORT = 5541;
@@ -119,7 +119,7 @@ export function thermostatConfig(part: BridgePart): { features: ("Heating" | "Co
   const features: ("Heating" | "Cooling" | "AutoMode")[] = [];
   if (part.heat) features.push("Heating");
   if (part.cool) features.push("Cooling");
-  const auto = !!part.heat && !!part.cool && (part.modes ?? []).includes("auto");
+  const auto = hasAutoMode(part);
   if (auto) features.push("AutoMode");
   const [hLo, hHi] = part.heatLimits ?? [7, 30];
   const [cLo, cHi] = part.coolLimits ?? [16, 32];
@@ -482,13 +482,27 @@ export class MatterBridge {
     }
   }
 
-  /** One cluster at a time: a value matter.js refuses spoils only its own cluster, and says so. */
+  /**
+   * One cluster at a time, and when matter.js refuses a cluster's values, one
+   * attribute at a time: a value it refuses spoils only itself, and says so.
+   */
   private async safeSet(endpoint: AnyEndpoint, state: Record<string, unknown>, deviceId: string): Promise<void> {
     for (const [cluster, values] of Object.entries(state)) {
       try {
         await endpoint.set({ [cluster]: values } as any);
       } catch (e) {
-        this.log("warn", `bridge: could not show ${deviceId}'s ${cluster} ${JSON.stringify(values)}: ${(e as Error).message}`);
+        const attrs = values && typeof values === "object" ? Object.entries(values as Record<string, unknown>) : [];
+        if (attrs.length < 2) {
+          this.log("warn", `bridge: could not show ${deviceId}'s ${cluster} ${JSON.stringify(values)}: ${(e as Error).message}`);
+          continue;
+        }
+        for (const [attr, value] of attrs) {
+          try {
+            await endpoint.set({ [cluster]: { [attr]: value } } as any);
+          } catch (e2) {
+            this.log("warn", `bridge: could not show ${deviceId}'s ${cluster}.${attr} ${JSON.stringify(value)}: ${(e2 as Error).message}`);
+          }
+        }
       }
     }
   }

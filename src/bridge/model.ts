@@ -172,6 +172,25 @@ function thermostatPart(d: HomeDevice, key: string): BridgePart[] | { reason: st
   }];
 }
 
+/** Whether the bridge's thermostat has Matter's AutoMode: heating, cooling, and an auto mode to set. */
+export function hasAutoMode(part: BridgePart): boolean {
+  return !!part.heat && !!part.cool && (part.modes ?? []).includes("auto");
+}
+
+/**
+ * Whether the bridge's thermostat can show a mode. matter.js refuses heat on
+ * one without heating, cool on one without cooling, and auto without
+ * AutoMode; off, fan only and dry any thermostat may be in.
+ */
+export function showsMode(part: BridgePart, mode: string): boolean {
+  switch (mode) {
+    case "heat": return !!part.heat;
+    case "cool": return !!part.cool;
+    case "auto": return hasAutoMode(part);
+    default: return mode in SYSTEM_MODE_FOR;
+  }
+}
+
 export const SYSTEM_MODE_FOR: Record<string, number> = { off: 0, auto: 1, cool: 3, heat: 4, fan_only: 7, dry: 8 };
 const MODE_OF: Record<number, string> = { 0: "off", 1: "auto", 3: "cool", 4: "heat", 7: "fan_only", 8: "dry" };
 
@@ -282,7 +301,10 @@ export function clusterState(part: BridgePart, a: Record<string, unknown>): Reco
       const clamp = (v: number, [lo, hi]: [number, number]) => Math.min(hi, Math.max(lo, v));
       if (part.heat && typeof a[part.heat] === "number") t.occupiedHeatingSetpoint = toHundredths(clamp(a[part.heat] as number, part.heatLimits ?? [7, 30]));
       if (part.cool && typeof a[part.cool] === "number") t.occupiedCoolingSetpoint = toHundredths(clamp(a[part.cool] as number, part.coolLimits ?? [16, 32]));
-      if (typeof a.hvac_mode === "string" && a.hvac_mode in SYSTEM_MODE_FOR) t.systemMode = SYSTEM_MODE_FOR[a.hvac_mode];
+      // A mode this thermostat can't be in on Matter (auto without AutoMode,
+      // cool on a heating-only one) is left as it was: matter.js would refuse
+      // it, and with it the setpoints and temperature set alongside.
+      if (typeof a.hvac_mode === "string" && showsMode(part, a.hvac_mode)) t.systemMode = SYSTEM_MODE_FOR[a.hvac_mode];
       if (typeof a.hvac_action === "string" || a.hvac_action === null) {
         t.thermostatRunningState = { heat: a.hvac_action === "heating", cool: a.hvac_action === "cooling", fan: a.hvac_action === "fan" };
       }

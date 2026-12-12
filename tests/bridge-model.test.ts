@@ -208,6 +208,18 @@ describe("thermostats", () => {
     expect(clusterState(part(dual), { hvac_action: "cooling" }).thermostat).toEqual({ thermostatRunningState: { heat: false, cool: true, fan: false } });
   });
 
+  it("leaves out a mode Matter would refuse, so the setpoints still show", () => {
+    // Mysa heats only: cool would fail the whole thermostat set in matter.js.
+    expect(clusterState(part(mysa), { ...mysa.attributes, hvac_mode: "cool" })).toEqual({ thermostat: { localTemperature: 2244, occupiedHeatingSetpoint: 2610 } });
+    // Both, but no auto mode declared: no AutoMode feature, so no auto.
+    const noAuto = dev("thermostat", { heat_setpoint: 20, cool_setpoint: 26, hvac_mode: "auto" }, {
+      schema: { attributes: { hvac_mode: { writable: true, options: ["off", "heat", "cool"] } } },
+    });
+    expect(clusterState(part(noAuto), noAuto.attributes).thermostat).not.toHaveProperty("systemMode");
+    expect(clusterState(part(dual), { hvac_mode: "auto" }).thermostat).toEqual({ systemMode: 1 });
+    expect(clusterState(part(mysa), { hvac_mode: "fan_only" }).thermostat).toEqual({ systemMode: 7 });
+  });
+
   it("sends setpoints and modes back under the device's own names", () => {
     expect(commandFrom(part(nuheat), { cluster: "thermostat", attribute: "occupiedHeatingSetpoint", value: 2050 }, nuheat.attributes)).toEqual({ setpoint: 20.5 });
     expect(commandFrom(part(dual), { cluster: "thermostat", attribute: "occupiedCoolingSetpoint", value: 2400 }, dual.attributes)).toEqual({ cool_setpoint: 24 });
