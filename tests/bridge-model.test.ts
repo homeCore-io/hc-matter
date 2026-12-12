@@ -188,6 +188,20 @@ describe("thermostats", () => {
     expect(partsFor(dev("thermostat", { temperature: 20 }), "x")).toEqual({ reason: "It has no setpoint." });
   });
 
+  it("keeps an auto thermostat's setpoints 2 °C apart, in Matter's tenths, with limits that allow it", async () => {
+    const { thermostatConfig } = await import("../src/bridge/bridge.js");
+    const { features, state } = thermostatConfig(part(dual));
+    expect(features).toEqual(["Heating", "Cooling", "AutoMode"]);
+    // matter.js reads MinSetpointDeadBand in 0.1 °C: 20 is 2 °C, 2 was 0.2 °C.
+    expect(state.minSetpointDeadBand).toBe(20);
+    expect(thermostatConfig(part(mysa)).state).not.toHaveProperty("minSetpointDeadBand");
+    // A device whose two ranges are the same is narrowed so the ends are 2 °C apart.
+    const same = dev("thermostat", { heat_setpoint: 20, cool_setpoint: 24, hvac_mode: "auto" }, {
+      schema: { attributes: { heat_setpoint: { min: 5, max: 35 }, cool_setpoint: { min: 5, max: 35 }, hvac_mode: { options: ["heat", "cool", "auto"] } } },
+    });
+    expect(part(same)).toMatchObject({ heatLimits: [5, 33], coolLimits: [7, 35] });
+  });
+
   it("shows temperatures and setpoints in hundredths, within the device's limits", () => {
     expect(clusterState(part(mysa), mysa.attributes)).toEqual({ thermostat: { localTemperature: 2244, occupiedHeatingSetpoint: 2610, systemMode: 4 } });
     expect(clusterState(part(nuheat), { ...nuheat.attributes, setpoint: 40 }).thermostat).toMatchObject({ occupiedHeatingSetpoint: 3000 });

@@ -138,6 +138,13 @@ function optionValues(a?: SchemaAttr): string[] {
 const limits = (a: SchemaAttr | undefined, lo: number, hi: number): [number, number] =>
   [typeof a?.min === "number" ? a.min : lo, typeof a?.max === "number" ? a.max : hi];
 
+/**
+ * The least a heat and a cool setpoint may be apart on a thermostat with an
+ * auto mode, in °C. Matter keeps it as MinSetpointDeadBand in tenths of a
+ * degree (20 here); matter.js holds the setpoints that far apart itself.
+ */
+export const DEADBAND_C = 2;
+
 /** A thermostat as what it has: heating, cooling or both, and its own modes and limits. */
 function thermostatPart(d: HomeDevice, key: string): BridgePart[] | { reason: string } {
   const sch = d.schema?.attributes ?? {};
@@ -147,10 +154,19 @@ function thermostatPart(d: HomeDevice, key: string): BridgePart[] | { reason: st
   const declared = optionValues(sch.hvac_mode);
   const known = declared.length ? declared : typeof d.attributes.hvac_mode === "string" ? [d.attributes.hvac_mode] : [];
   const modes = known.filter((m) => m in SYSTEM_MODE_FOR && (m !== "heat" || heat) && (m !== "cool" || cool) && (m !== "auto" || (heat && cool)));
+  const heatLimits = limits(sch[heat ?? ""], 7, 30);
+  const coolLimits = limits(sch[cool ?? ""], 16, 32);
+  if (modes.includes("auto")) {
+    // Matter wants the two ranges the deadband apart at both ends, or the
+    // thermostat is refused (or moved by matter.js) when it is made: cooling
+    // starts no lower, and heating ends no higher, than that allows.
+    coolLimits[0] = Math.max(coolLimits[0], heatLimits[0] + DEADBAND_C);
+    heatLimits[1] = Math.min(heatLimits[1], coolLimits[1] - DEADBAND_C);
+  }
   return [{
     key, kind: "thermostat", heat, cool,
-    heatLimits: limits(sch[heat ?? ""], 7, 30),
-    coolLimits: limits(sch[cool ?? ""], 16, 32),
+    heatLimits,
+    coolLimits,
     modes,
     modeWritable: writable(d, "hvac_mode"),
   }];
