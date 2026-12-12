@@ -559,7 +559,16 @@ export class MatterPlugin extends PluginBase {
       this.resumeMatter();
       throw new Error("The Matter server didn't pause in time, so nothing was restored. Try again.");
     }
-    const aside = apply(this.dataDir, files, new Date(), this.config.matter.storageDir);
+    let aside: string;
+    try {
+      aside = apply(this.dataDir, files, new Date(), this.config.matter.storageDir);
+    } catch (e) {
+      // Matter must not stay paused: the controller and the bridge run again
+      // on what is there (the previous pairings, put back by apply).
+      this.log("error", `restoring the Matter pairings failed: ${(e as Error).message}`);
+      this.resumeMatter();
+      throw e;
+    }
     this.log("warn", `Matter pairings restored from a backup of ${backup.created} by ${caller?.username ?? "someone"}; the previous ones are in ${aside}. Restarting.`);
     // Start afresh on what was restored: the runtime starts the plugin again.
     setTimeout(() => process.exit(0), 1500).unref();

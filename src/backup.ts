@@ -113,15 +113,42 @@ export function unpack(file: Buffer): { backup: Backup; files: Record<string, Bu
 export function apply(dataDir: string, files: Record<string, Buffer>, now = new Date(), storageDir = join(dataDir, "matter-server")): string {
   const aside = join(dataDir, `before-restore-${now.toISOString().replace(/[:.]/g, "-")}`);
   mkdirSync(aside, { recursive: true, mode: 0o700 });
-  for (const root of ROOTS) {
-    const at = onDisk(dataDir, root, storageDir);
-    if (existsSync(at)) renameSync(at, join(aside, root));
-  }
-  for (const [p, data] of Object.entries(files)) {
-    const [root, ...rest] = p.split("/");
-    const to = join(onDisk(dataDir, root, storageDir), ...rest);
-    mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
-    writeFileSync(to, data, { mode: 0o600 });
+  const moved: string[] = [];
+  try {
+    for (const root of ROOTS) {
+      const at = onDisk(dataDir, root, storageDir);
+      if (existsSync(at)) {
+        renameSync(at, join(aside, root));
+        moved.push(root);
+      }
+    }
+    for (const [p, data] of Object.entries(files)) {
+      const [root, ...rest] = p.split("/");
+      const to = join(onDisk(dataDir, root, storageDir), ...rest);
+      mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+      writeFileSync(to, data, { mode: 0o600 });
+    }
+  } catch (e) {
+    // Half a restore is worse than none: put what was there back, and keep
+    // what was written of the backup beside it for a look.
+    const failed = join(aside, "partly-restored");
+    const problems: string[] = [];
+    for (const root of ROOTS) {
+      const at = onDisk(dataDir, root, storageDir);
+      try {
+        if (existsSync(at)) {
+          mkdirSync(failed, { recursive: true, mode: 0o700 });
+          renameSync(at, join(failed, root));
+        }
+        if (moved.includes(root)) renameSync(join(aside, root), at);
+      } catch (e2) {
+        problems.push(`${root}: ${(e2 as Error).message}`);
+      }
+    }
+    const msg = `The backup could not be written (${(e as Error).message}); `;
+    throw new Error(problems.length
+      ? `${msg}putting the previous pairings back also failed (${problems.join("; ")}); they are in ${aside}`
+      : `${msg}the previous pairings are back in place`);
   }
   return aside;
 }

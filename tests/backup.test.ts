@@ -66,6 +66,16 @@ describe("a backup", () => {
     expect(aside).toMatch(/before-restore-2026-11-26T01-02-03-000Z$/);
   });
 
+  it("that can't be written leaves the previous pairings in place", () => {
+    const to = dataDir();
+    // A file where the next one needs a folder: the second write fails.
+    const files = { "matter-server/a": Buffer.from("x"), "matter-server/a/b": Buffer.from("y") };
+    expect(() => apply(to, files, new Date("2026-11-26T01:02:03Z"))).toThrow(/previous pairings are back in place/);
+    expect(readFileSync(join(to, "matter-server/server-1-fff1/snapshot.json.gz"), "utf8")).toBe("fabric");
+    expect(readFileSync(join(to, "bridge.json"), "utf8")).toBe("{}");
+    expect(existsSync(join(to, "matter-server", "a"))).toBe(false);
+  });
+
   it("is restored into storage_dir when that is not data/matter-server", () => {
     const files = collect(dataDir());
     const to = mkdtempSync(join(tmpdir(), "hcm-restore-"));
