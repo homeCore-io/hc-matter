@@ -66,6 +66,8 @@ const HEALTHY_AFTER_MS = 30_000;
 export interface ServerEvents {
   /** The socket accepts connections. */
   onReady(): void;
+  /** It has been up HEALTHY_AFTER_MS since it was ready: not one that starts and falls over. */
+  onHealthy?(): void;
   /** It exited; `crashes` counts exits in a row that came too soon. */
   onExit(code: number | null, signal: string | null, crashes: number, lastLines: string[]): void;
 }
@@ -107,11 +109,16 @@ export class MatterServerProcess {
     this.child = child;
     this.tail = [];
     let ready = false;
+    let healthy: NodeJS.Timeout | undefined;
     const becameReady = () => {
       if (ready || this.child !== child) return;
       ready = true;
       clearInterval(watch);
       this.events.onReady();
+      healthy = setTimeout(() => {
+        if (this.child === child) this.events.onHealthy?.();
+      }, HEALTHY_AFTER_MS);
+      healthy.unref?.();
     };
     // Ready when its socket exists: not from its log, whose "listening" line
     // is a notice that log_level = "warn" or "error" would filter out.
@@ -136,6 +143,7 @@ export class MatterServerProcess {
       if (gone) return;
       gone = true;
       clearInterval(watch);
+      clearTimeout(healthy);
       this.child = null;
       if (this.stopping) return;
       const ranFor = Date.now() - started;

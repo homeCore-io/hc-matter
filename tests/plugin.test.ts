@@ -168,3 +168,46 @@ describe("pausing Matter", () => {
     connect.mockRestore();
   });
 });
+
+describe("notices about the Matter server", () => {
+  function noticed(h: ReturnType<typeof harness>) {
+    const seen: string[][] = [];
+    h.plugin.notices = { set: (list: { code: string }[]) => seen.push(list.map((n) => n.code)) };
+    return () => seen[seen.length - 1] ?? [];
+  }
+
+  it("says the server is restarting only when it stays down, not on every blip", () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness({});
+      const last = noticed(h);
+      h.plugin.link.client = null;
+      h.plugin.onLinkDown();
+      h.plugin.refreshNotices();
+      expect(last()).not.toContain("matter_server_restarting");
+      vi.advanceTimersByTime(15_000);
+      expect(last()).toContain("matter_server_restarting");
+      // Back: gone.
+      h.plugin.link.client = {};
+      h.plugin.onNodes([fixture()]);
+      expect(last()).not.toContain("matter_server_restarting");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps saying a server that keeps falling over is failing while it starts each time", () => {
+    const h = harness({});
+    const last = noticed(h);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    h.plugin.link.connect = () => {};
+    const events = h.plugin.server.events;
+    events.onExit(1, null, 3, ["fatal: no IPv6"]);
+    expect(last()).toContain("matter_server_failing");
+    events.onReady();
+    h.plugin.refreshNotices();
+    expect(last()).toContain("matter_server_failing");
+    events.onHealthy();
+    expect(last()).not.toContain("matter_server_failing");
+  });
+});

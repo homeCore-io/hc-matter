@@ -23,6 +23,8 @@ import { MatterServerProcess, type Log, type LogLevel } from "./server.js";
 /** State that follows a command within this long is reported as its result. */
 const CAUSE_WINDOW_MS = 5_000;
 const PAIR_TIMEOUT_MS = 5 * 60_000;
+/** The link down this long before the "restarting" notice shows. */
+const RESTART_NOTICE_AFTER_MS = 15_000;
 const LEVEL_RANK: Record<string, number> = { trace: 0, debug: 1, info: 2, warn: 3, error: 4 };
 
 
@@ -39,6 +41,9 @@ export class MatterPlugin extends PluginBase {
   private link: MatterLink;
   private mqttUp = false;
   private serverProblem: PluginNotice | null = null;
+  /** When the link to matter-server went down, while it is. */
+  private linkDownSince: number | null = null;
+  private downTimer: NodeJS.Timeout | null = null;
   /** Nodes are known only once the link has listed them; until then reconcile nothing. */
   private synced = false;
   /** Firmware found for a node, by node id, and the device its alert is on. */
@@ -59,10 +64,13 @@ export class MatterPlugin extends PluginBase {
     this.bridge = new BridgeService(dirname(config.matter.storageDir), config.homecore.pluginId, log, () => this.refreshNotices(),
       config.matter.bridgePort);
     this.server = new MatterServerProcess(config.matter, log, {
-      onReady: () => {
+      onReady: () => this.link.connect(),
+      // Not on ready: a server that keeps falling over is ready for a few
+      // seconds each time, and its notice came and went with it.
+      onHealthy: () => {
+        if (!this.serverProblem) return;
         this.serverProblem = null;
         this.refreshNotices();
-        this.link.connect();
       },
       onExit: (code, signal, crashes, lastLines) => {
         if (crashes >= 3) {
@@ -160,6 +168,7 @@ export class MatterPlugin extends PluginBase {
   // ── Nodes in, devices out ─────────────────────────────────────────────────
 
   private onNodes(nodes: NodeData[]): void {
+    this.linkDownSince = null;
     this.nodes.clear();
     for (const n of nodes) this.nodes.set(nodeIdOf(n), n);
     const live = new Set<string>();
@@ -274,8 +283,15 @@ export class MatterPlugin extends PluginBase {
 
   private onLinkDown(): void {
     // Not "offline": the devices are as they were; the controller is
-    // restarting. If it stays down, the server notice says so.
-    this.refreshNotices();
+    // restarting. Said only if it stays down a while: a restart that is over
+    // in seconds is not worth a notice that comes and goes.
+    this.linkDownSince ??= Date.now();
+    if (this.downTimer) clearTimeout(this.downTimer);
+    this.downTimer = setTimeout(() => {
+      this.downTimer = null;
+      this.refreshNotices();
+    }, RESTART_NOTICE_AFTER_MS);
+    this.downTimer.unref?.();
   }
 
   // ── Notices ────────────────────────────────────────────────────────────────
@@ -283,7 +299,7 @@ export class MatterPlugin extends PluginBase {
   private refreshNotices(): void {
     const notices: PluginNotice[] = [];
     if (this.serverProblem) notices.push(this.serverProblem);
-    else if (!this.link.connected && this.synced) {
+    else if (!this.link.connected && this.synced && this.linkDownSince !== null && Date.now() - this.linkDownSince >= RESTART_NOTICE_AFTER_MS) {
       notices.push(PluginNotice.warning("matter_server_restarting", "The Matter server is restarting; device state may be a little behind."));
     }
     if (this.synced && this.nodes.size === 0) {
@@ -528,6 +544,8 @@ export class MatterPlugin extends PluginBase {
     // still stopping) and never will: try now, and the link keeps trying
     // until one answers.
     this.link.connect();
+    // Down until it does: said if that takes long.
+    this.onLinkDown();
     this.bridge.resume().catch((e) => this.log("error", `bridge: could not start again: ${(e as Error).message}`));
   }
 
