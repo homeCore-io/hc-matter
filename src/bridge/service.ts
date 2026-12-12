@@ -159,6 +159,7 @@ export class BridgeService {
   /** Run one lifecycle step after the others. */
   private serial<T>(f: () => Promise<T>): Promise<T> {
     const next = this.queue.then(f, f);
+    // The caller has the step's failure (next); the queue only needs to go on.
     this.queue = next.catch(() => {});
     return next;
   }

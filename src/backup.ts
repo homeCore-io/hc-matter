@@ -170,6 +170,8 @@ export function lastBackup(dataDir: string): string | null {
   try {
     return JSON.parse(readFileSync(join(dataDir, "backup.json"), "utf8")).last ?? null;
   } catch {
+    // None yet, or unreadable: either way no backup is known, and the
+    // "never backed up" notice says so, which is what to act on.
     return null;
   }
 }

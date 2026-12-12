@@ -274,7 +274,7 @@ export class MatterBridge {
       try {
         await node.close();
       } catch (e) {
-        this.log("debug", `bridge: closing: ${(e as Error).message}`);
+        this.log("warn", `bridge: closing: ${(e as Error).message}`);
       }
     }
   }

@@ -49,7 +49,8 @@ export class MatterPlugin extends PluginBase {
   /** Firmware found for a node, by node id, and the device its alert is on. */
   private readonly updates = new Map<string, FoundUpdate>();
   private readonly alertedOn = new Map<string, string>();
-  private readonly firmware = new FirmwareWatch(() => this.checkAllFirmware());
+  private readonly firmware = new FirmwareWatch(() => this.checkAllFirmware(), undefined, undefined,
+    (e) => this.log("warn", `firmware check failed: ${e.message}; trying again at the next one`));
   /** homeCore's devices shown to other Matter apps. */
   private readonly bridge: BridgeService;
 
@@ -162,7 +163,10 @@ export class MatterPlugin extends PluginBase {
     this.firmware.stop();
     this.link.close();
     // Together: the SDK gives this a second in all.
-    await Promise.all([this.bridge.stop().catch(() => {}), this.server.stop()]);
+    await Promise.all([
+      this.bridge.stop().catch((e) => this.log("warn", `bridge: stopping: ${(e as Error).message}`)),
+      this.server.stop(),
+    ]);
   }
 
   // ── Nodes in, devices out ─────────────────────────────────────────────────
@@ -477,6 +481,7 @@ export class MatterPlugin extends PluginBase {
     const client = this.link.client;
     if (!client || !this.config.matter.firmwareUpdates) return;
     let found = 0;
+    let failed = 0;
     for (const [nodeId, node] of [...this.nodes]) {
       if (!node.available) continue;
       try {
@@ -484,10 +489,11 @@ export class MatterPlugin extends PluginBase {
         this.recordUpdate(nodeId, v);
         if (v) found += 1;
       } catch (e) {
-        this.log("debug", `firmware check for Matter node ${nodeId} failed: ${(e as Error).message}`);
+        failed += 1;
+        this.log("warn", `firmware check for Matter node ${nodeId} failed: ${(e as Error).message}`);
       }
     }
-    this.log("info", `firmware checked for ${this.nodes.size} Matter node(s); ${found} with an update`);
+    this.log("info", `firmware checked for ${this.nodes.size} Matter node(s); ${found} with an update${failed ? `, ${failed} could not be asked` : ""}`);
   }
 
   private recordUpdate(nodeId: string, v: { software_version: number; software_version_string: string } | null): void {
