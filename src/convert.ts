@@ -39,10 +39,17 @@ export function miredsToKelvin(mireds: unknown): number | null {
   return m && m > 0 ? Math.round(1_000_000 / m) : null;
 }
 
-/** Mireds for a kelvin, inside what the light says it can do. */
+/**
+ * Mireds for a kelvin, inside what the light says it can do. A limit of 0
+ * (or less, or the two the wrong way round) is a light that didn't fill them
+ * in, not a range: clamping to a max of 0 sent every colour temperature as 0.
+ */
 export function kelvinToMireds(kelvin: number, minMireds?: number | null, maxMireds?: number | null): number {
   const m = Math.round(1_000_000 / clamp(kelvin, 1000, 20000));
-  return clamp(m, minMireds ?? 1, maxMireds ?? 65279);
+  let lo = minMireds != null && minMireds > 0 ? minMireds : 1;
+  let hi = maxMireds != null && maxMireds > 0 ? maxMireds : 65279;
+  if (lo > hi) [lo, hi] = [1, 65279];
+  return clamp(m, lo, hi);
 }
 
 /** CIE x or y, Matter's 0–65279 (of 65536). */

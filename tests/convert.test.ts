@@ -34,6 +34,11 @@ describe("colour", () => {
     expect(kelvinToMireds(2700)).toBe(370);
     expect(kelvinToMireds(10000, 153, 500)).toBe(153);
     expect(kelvinToMireds(1500, 153, 500)).toBe(500);
+    // A light that left its limits 0 (or reversed) has no range: the kelvin as asked.
+    expect(kelvinToMireds(2700, 153, 0)).toBe(370);
+    expect(kelvinToMireds(2700, 0, 0)).toBe(370);
+    expect(kelvinToMireds(2700, 500, 153)).toBe(370);
+    expect(kelvinToMireds(2700, null, 300)).toBe(300);
   });
   it("scales xy to Matter's 0–65279 and back", () => {
     expect(xyFromMatter(24939)).toBeCloseTo(0.3805, 4);
