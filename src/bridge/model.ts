@@ -406,6 +406,34 @@ export function commandFrom(part: BridgePart, c: MatterChange, current: Record<s
   }
 }
 
+/**
+ * Why a change another app made can't be sent to homeCore, when that is why
+ * commandFrom gave nothing (rather than the change being homeCore's own,
+ * reflected back). Null when it isn't refused.
+ */
+export function whyRefused(part: BridgePart, c: MatterChange): string | null {
+  switch (`${c.cluster}.${c.attribute}`) {
+    case "thermostat.systemMode": {
+      const n = num(c.value);
+      const m = MODE_OF[n ?? -1];
+      if (!m) return `Matter mode ${String(c.value)} has no homeCore counterpart`;
+      if (!part.modeWritable) return "its mode can't be set from homeCore";
+      if (!(part.modes ?? []).includes(m)) return `it has no ${m} mode`;
+      return null;
+    }
+    case "thermostat.occupiedHeatingSetpoint":
+      return part.heat ? null : "it has no heating setpoint";
+    case "thermostat.occupiedCoolingSetpoint":
+      return part.cool ? null : "it has no cooling setpoint";
+    case "doorLock.lockState": {
+      const s = num(c.value);
+      return s === 1 || s === 2 ? null : `lock state ${String(c.value)} is neither locked nor unlocked`;
+    }
+    default:
+      return null;
+  }
+}
+
 /** The colour another app set, from both halves. */
 export function colorCommand(x: unknown, y: unknown, current: Record<string, unknown>): Record<string, unknown> | null {
   const cx = xyFromMatter(x);

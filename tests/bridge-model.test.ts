@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { clusterState, colorCommand, commandFrom, needsSecurityConfirm, partKey, partsFor, type HomeDevice } from "../src/bridge/model.js";
+import { clusterState, colorCommand, commandFrom, needsSecurityConfirm, partKey, partsFor, whyRefused, type HomeDevice } from "../src/bridge/model.js";
 import { candidates } from "../src/bridge/service.js";
 import { BridgeStore, newPasscode } from "../src/bridge/store.js";
 
@@ -218,6 +218,16 @@ describe("thermostats", () => {
     expect(clusterState(part(noAuto), noAuto.attributes).thermostat).not.toHaveProperty("systemMode");
     expect(clusterState(part(dual), { hvac_mode: "auto" }).thermostat).toEqual({ systemMode: 1 });
     expect(clusterState(part(mysa), { hvac_mode: "fan_only" }).thermostat).toEqual({ systemMode: 7 });
+  });
+
+  it("says why it refuses a change, and not for one homeCore already has", () => {
+    const mode = (value: number) => ({ cluster: "thermostat", attribute: "systemMode", value });
+    expect(whyRefused(part(nuheat), mode(0))).toMatch(/can't be set/);
+    expect(whyRefused(part(mysa), mode(3))).toBe("it has no cool mode");
+    expect(whyRefused(part(mysa), mode(9))).toMatch(/no homeCore counterpart/);
+    expect(whyRefused(part(mysa), { cluster: "thermostat", attribute: "occupiedCoolingSetpoint", value: 2400 })).toBe("it has no cooling setpoint");
+    expect(whyRefused(part(mysa), mode(4))).toBeNull();
+    expect(whyRefused(part(mysa), { cluster: "thermostat", attribute: "occupiedHeatingSetpoint", value: 2610 })).toBeNull();
   });
 
   it("sends setpoints and modes back under the device's own names", () => {

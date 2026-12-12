@@ -32,7 +32,7 @@ import { WaterLeakDetectorDevice } from "@matter/main/devices/water-leak-detecto
 import { LightSensorDevice } from "@matter/main/devices/light-sensor";
 import { createHash } from "node:crypto";
 import type { Log } from "../server.js";
-import { DEADBAND_C, clusterState, colorCommand, commandFrom, hasAutoMode, homeName, type BridgeKind, type BridgePart, type HomeDevice } from "./model.js";
+import { DEADBAND_C, clusterState, colorCommand, commandFrom, hasAutoMode, homeName, whyRefused, type BridgeKind, type BridgePart, type HomeDevice } from "./model.js";
 
 /** The controller (matter-server) has 5540. */
 export const BRIDGE_PORT = 5541;
@@ -410,11 +410,19 @@ export class MatterBridge {
     } else {
       const cmd = commandFrom(part, { cluster, attribute, value }, view);
       if (cmd) Object.assign(s.pending, cmd);
-      // Nothing to send: homeCore's own state reflected back, or a change the
-      // device can't take (a mode it has no way to set). Show homeCore's state
-      // again shortly, so the other app is never left showing something false;
-      // for a reflection that changes nothing.
-      else this.resyncSoon(s);
+      else {
+        // Refused, not reflected: the other app's user sees it undone, and
+        // the log says why. No notice: it is one change, put right at once.
+        const why = whyRefused(part, { cluster, attribute, value });
+        if (why) {
+          this.log("warn", `bridge: another app set ${homeName(s.device)}'s ${cluster}.${attribute} to ${JSON.stringify(value)}, which it can't take (${why}); showing homeCore's state again`);
+        }
+        // Nothing to send: homeCore's own state reflected back, or a change
+        // the device can't take. Show homeCore's state again shortly, so the
+        // other app is never left showing something false; for a reflection
+        // that changes nothing.
+        this.resyncSoon(s);
+      }
     }
     this.flushSoon(s);
   }
