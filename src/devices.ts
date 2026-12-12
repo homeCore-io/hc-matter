@@ -342,6 +342,13 @@ const power: Trait = {
     const level = isNum(p.brightness_pct) && isLight && v.has(Cluster.LevelControl) ? pctToLevel(p.brightness_pct) : null;
     if (p.on === false || level === 0) {
       ops.push({ op: "command", endpoint: ep, cluster: Cluster.OnOff, command: "off" });
+      // Off, at this brightness next time: set while off (ExecuteIfOff), so
+      // the light doesn't jump to it on its way off. Dropping it said "done"
+      // to a brightness that was never sent.
+      if (level !== null && level > 0) {
+        ops.push({ op: "command", endpoint: ep, cluster: Cluster.LevelControl, command: "moveToLevel",
+          payload: { level, transitionTime: 0, ...ExecuteIfOff } });
+      }
     } else if (level !== null) {
       ops.push({ op: "command", endpoint: ep, cluster: Cluster.LevelControl, command: "moveToLevelWithOnOff",
         payload: { level, transitionTime: tt, optionsMask: 0, optionsOverride: 0 } });

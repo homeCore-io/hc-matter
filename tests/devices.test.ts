@@ -134,6 +134,13 @@ describe("commands", () => {
     expect(plan("Desk Lamp", { brightness_pct: 0 }).ops).toEqual([{ op: "command", endpoint: 2, cluster: 6, command: "off" }]);
   });
 
+  it("turns off and keeps the brightness asked with it for next time, rather than dropping it", () => {
+    expect(plan("Desk Lamp", { on: false, brightness_pct: 50 }).ops).toEqual([
+      { op: "command", endpoint: 2, cluster: 6, command: "off" },
+      { op: "command", endpoint: 2, cluster: 8, command: "moveToLevel", payload: { level: 127, transitionTime: 0, optionsMask: 1, optionsOverride: 1 } },
+    ]);
+  });
+
   it("changes colour first, even while off, then the level", () => {
     const ops = plan("Desk Lamp", { on: true, color_temp: 4000 }).ops;
     expect(ops.map((o) => (o.op === "command" ? o.command : o.op))).toEqual(["moveToColorTemperature", "on"]);
