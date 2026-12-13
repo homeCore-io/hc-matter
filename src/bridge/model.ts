@@ -82,7 +82,7 @@ export function homeName(d: HomeDevice): string {
  * What a homeCore device can be on the bridge, or why not. Devices that came
  * from Matter in the first place are never offered: the other app pairs them
  * itself, and a loop would show each twice. `keyId` is the id its parts are
- * named from: its own, or the one it was shared under before a rename.
+ * named from: its own, or the one it was shared under before homeCore changed it.
  */
 export function partsFor(d: HomeDevice, ownPluginId: string, keyId: string = d.device_id): BridgePart[] | { reason: string } {
   if (d.plugin_id === ownPluginId) return { reason: "It is a Matter device already: share it from this plugin's paired devices instead." };

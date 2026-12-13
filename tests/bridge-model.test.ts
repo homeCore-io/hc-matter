@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -129,20 +129,31 @@ describe("the bridge's own choices", () => {
     expect(b.get().passcode).not.toBe(code);
     expect(JSON.parse(readFileSync(path, "utf8")).devices).toEqual({ x: {} });
   });
-  // TRANSITION(plugin-identity): goes with core's device renames.
-  it("keeps a renamed device shared, with the part keys the other app knows", () => {
+  it("keeps the part keys a device was first shared under, across starts", () => {
     const dir = mkdtempSync(join(tmpdir(), "hcm-"));
-    const store = new BridgeStore(join(dir, "bridge.json"));
-    store.share("hue_lamp", true);
-    expect(store.rename("hue_lamp", "hue.lamp")).toBe(true);
+    const path = join(dir, "bridge.json");
+    // As a 0.3.x bridge left it: moved to its new id, keys from the old one.
+    writeFileSync(path, JSON.stringify({ enabled: true, passcode: 20202021, discriminator: 3840, devices: { "hue.lamp": { security_confirmed: true, key_id: "hue_lamp" } } }));
+    const store = new BridgeStore(path);
     expect(store.get().devices).toEqual({ "hue.lamp": { security_confirmed: true, key_id: "hue_lamp" } });
-    // Said twice (the event, then the list at the next start): once is enough.
-    expect(store.rename("hue_lamp", "hue.lamp")).toBe(false);
     // Sharing it again (confirming security) keeps where its keys came from.
     store.share("hue.lamp", false);
-    expect(store.get().devices["hue.lamp"]).toEqual({ key_id: "hue_lamp" });
+    expect(new BridgeStore(path).get().devices["hue.lamp"]).toEqual({ key_id: "hue_lamp" });
     const lamp = dev("light", { on: true }, { device_id: "hue.lamp" });
     expect(partsFor(lamp, "plugin.matter", "hue_lamp")).toEqual(partsFor({ ...lamp, device_id: "hue_lamp" }, "plugin.matter"));
+  });
+
+  // TRANSITION(core-ids): goes with core's renames of its own devices.
+  it("keeps a renamed core device shared, with the part keys the other app knows", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hcm-"));
+    const store = new BridgeStore(join(dir, "bridge.json"));
+    store.share("switch_garage", true);
+    expect(store.rename("switch_garage", "core.switch_garage")).toBe(true);
+    expect(store.get().devices).toEqual({ "core.switch_garage": { security_confirmed: true, key_id: "switch_garage" } });
+    // Said twice (the event, then the list at the next start): once is enough.
+    expect(store.rename("switch_garage", "core.switch_garage")).toBe(false);
+    const sw = dev("switch", { on: true }, { device_id: "core.switch_garage" });
+    expect(partsFor(sw, "plugin.matter", "switch_garage")).toEqual(partsFor({ ...sw, device_id: "switch_garage" }, "plugin.matter"));
   });
 
   it("never picks a passcode Matter forbids", () => {

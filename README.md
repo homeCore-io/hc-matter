@@ -164,9 +164,7 @@ as the same homeCore device, with its name, room, history and automations:
 `matter.<node uid>_<endpoint>`, or `matter.<node uid>_<bridged uid>` behind a
 bridge (the uids hashed). A device that gives no unique id (optional before
 Matter 1.2) is `matter.n<node>_<endpoint>`. `matter` is the plugin's instance;
-a second install has its own. Before homeCore 0.3.0 the ids were `matter_…`;
-each device moves to its new id, with its rules and history, the first time
-this version starts. Devices behind a Matter bridge (a Hue bridge, an IKEA hub)
+a second install has its own. Devices behind a Matter bridge (a Hue bridge, an IKEA hub)
 each become their own device. A device's name is its bridged name, or
 else the node's. When two endpoints share a name, what each one is gets added,
 as in "Hall Climate temperature". Rename and place devices in homeCore.

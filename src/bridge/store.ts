@@ -19,9 +19,10 @@ export interface SharedChoice {
   security_confirmed?: boolean;
   /**
    * The id its bridge parts were named from, when that is not its id now: it
-   * was renamed. The other app knows a part by its key (and the UniqueID made
-   * from it), so a new key would be a new device there, without its room,
-   * scenes or automations.
+   * was shared under an id homeCore has since changed. The other app knows a
+   * part by its key (and the UniqueID made from it), so a new key would be a
+   * new device there, without its room, scenes or automations. Kept for as
+   * long as the device stays shared.
    */
   key_id?: string;
 }
@@ -86,8 +87,8 @@ export class BridgeStore {
   }
 
   /**
-   * TRANSITION(plugin-identity): a shared device homeCore renamed (`hue_abc`
-   * → `hue.abc`) stays shared under its new id, its parts keeping their keys.
+   * TRANSITION(core-ids): a shared device homeCore renamed (`switch_garage`
+   * → `core.switch_garage`) stays shared under its new id, its parts keeping their keys.
    * True when something moved. Goes with core's device renames.
    */
   rename(from: string, to: string): boolean {

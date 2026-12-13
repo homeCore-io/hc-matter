@@ -32,13 +32,11 @@ describe("devices of a bridge", () => {
     expect(repaired).toEqual(ids);
   });
 
-  it("makes local ids homeCore accepts, and says each device's id from before", () => {
+  it("makes local ids homeCore accepts", () => {
     for (const d of devices) {
       const local = d.id.slice("matter.".length);
       // homeCore's local-id rule (the SDK's validLocalId).
       expect(local).toMatch(/^[a-z0-9][a-z0-9_-]{0,63}$/);
-      // TRANSITION(plugin-identity): the id before ids carried their instance.
-      expect(d.previousId).toBe(`matter_${local}`);
     }
   });
 
@@ -222,7 +220,7 @@ describe("a plain node", () => {
     const [d, ...rest] = devicesOf(node);
     expect(rest).toEqual([]);
     // No UniqueID (optional before Matter 1.2): the node number it is.
-    expect(d).toMatchObject({ id: "matter.n9007199254740993_1", previousId: "matter_n9007199254740993_1", name: "Acme Door Sensor", kind: "contact_sensor" });
+    expect(d).toMatchObject({ id: "matter.n9007199254740993_1", name: "Acme Door Sensor", kind: "contact_sensor" });
     const withUid = devicesOf({ ...node, attributes: { ...node.attributes, "0/40/18": "acme-0001" } })[0];
     expect(withUid.id).toMatch(/^matter\.[0-9a-f]{12}_1$/);
     expect(stateOf(node, d)).toMatchObject({ open: true, battery_pct: 100, battery_low: true, vendor: "Acme" });
