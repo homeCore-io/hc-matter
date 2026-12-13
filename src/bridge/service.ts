@@ -12,9 +12,6 @@ import { BridgeStore } from "./store.js";
 
 export const BRIDGE_SCOPES = ["devices:read", "devices:command"];
 
-/** TRANSITION(core-ids): how soon homeCore's renames are asked for again after failing. */
-export const RENAMES_RETRY_MS = 30_000;
-
 export const BRIDGE_ACTIONS = [
   new Action({
     id: "bridge_status",
@@ -113,14 +110,6 @@ export class BridgeService {
   private bridge: MatterBridge | null = null;
   private access: { url: string; key: string } | null = null;
   private synced = false;
-  /**
-   * TRANSITION(core-ids): homeCore's renames could not be read, so a shared
-   * device missing from its list may only have moved. Until they are read,
-   * such a device stays on the bridge: taking it off would make it a new
-   * device in the other app (its room, scenes and automations lost).
-   */
-  private renamesUnknown = false;
-  private renamesRetry: ReturnType<typeof setTimeout> | null = null;
   /** Why the bridge isn't running when it should be, for the page and the notices. */
   problem: string | null = null;
   /** Start, on, off and reset, one at a time: two at once could leave two bridges. */
@@ -158,8 +147,6 @@ export class BridgeService {
         this.devices.delete(id);
         void this.bridge?.unshare(id);
       },
-      // TRANSITION(core-ids): goes with core's device renames.
-      onRenamed: (from, to) => this.followRename(from, to),
     });
   }
 
@@ -184,8 +171,6 @@ export class BridgeService {
 
   async stop(): Promise<void> {
     this.home.close();
-    if (this.renamesRetry) clearTimeout(this.renamesRetry);
-    this.renamesRetry = null;
     await this.bridge?.stop();
   }
 
@@ -230,53 +215,11 @@ export class BridgeService {
     if (this.access) this.home.setAccess(this.access.url, this.access.key);
   }
 
-  /**
-   * TRANSITION(core-ids): a shared device moved to a new id. It stays
-   * shared, the same device in the other app. core sends device_added for the
-   * new id next, which places it. Goes with core's device renames.
-   */
-  private followRename(from: string, to: string): void {
-    const d = this.devices.get(from);
-    this.devices.delete(from);
-    if (d) this.devices.set(to, { ...d, device_id: to });
-    if (this.store.rename(from, to)) this.log("info", `bridge: ${from} is now ${to}; still shared`);
-    this.bridge?.rekey(from, to);
-  }
-
   private async onSnapshot(list: HomeDevice[]): Promise<void> {
-    // TRANSITION(core-ids): renames made while this plugin was stopped
-    // (or before it knew about them). Goes with core's device renames.
-    const known = await this.readRenames();
     this.devices.clear();
     for (const d of list) this.devices.set(d.device_id, d);
     this.synced = true;
-    if (!known) this.askRenamesAgain();
     for (const id of Object.keys(this.store.get().devices)) await this.placeOrSay(id);
-  }
-
-  /** TRANSITION(core-ids): follow homeCore's renames; false when they could not be read. */
-  private async readRenames(): Promise<boolean> {
-    try {
-      for (const { from, to } of await this.home.renamed()) this.followRename(from, to);
-      this.renamesUnknown = false;
-      return true;
-    } catch (e) {
-      this.renamesUnknown = true;
-      this.log("warn", `bridge: could not read homeCore's renamed devices, so shared devices it no longer lists stay on the bridge until it can (asked again in ${RENAMES_RETRY_MS / 1000} s): ${describe(e)}`);
-      return false;
-    }
-  }
-
-  /** TRANSITION(core-ids): read the renames again until they come, then place what is shared. */
-  private askRenamesAgain(): void {
-    if (this.renamesRetry) return;
-    this.renamesRetry = setTimeout(async () => {
-      this.renamesRetry = null;
-      if (!this.synced || !this.renamesUnknown) return;
-      if (!(await this.readRenames())) return this.askRenamesAgain();
-      for (const id of Object.keys(this.store.get().devices)) await this.placeOrSay(id);
-    }, RENAMES_RETRY_MS);
-    this.renamesRetry.unref?.();
   }
 
   /**
@@ -318,8 +261,6 @@ export class BridgeService {
     const choice = this.store.get().devices[id];
     if (!this.bridge || !choice) return;
     if (!d) {
-      // TRANSITION(core-ids): it may only have moved; kept until the renames are read.
-      if (this.synced && this.renamesUnknown) return;
       if (this.synced) await this.bridge.unshare(id);
       return;
     }

@@ -40,7 +40,7 @@ describe("the bridge's stream from homeCore", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
     const said: string[] = [];
     const link = new HomeLink((_l, m) => said.push(m), {
-      onSnapshot: () => {}, onState: () => {}, onAvailability: () => {}, onDevice: () => {}, onRemoved: () => {}, onRenamed: () => {},
+      onSnapshot: () => {}, onState: () => {}, onAvailability: () => {}, onDevice: () => {}, onRemoved: () => {},
     });
     try {
       link.setAccess(`http://127.0.0.1:${port}`, "k");

@@ -86,20 +86,6 @@ export class BridgeStore {
     this.save();
   }
 
-  /**
-   * TRANSITION(core-ids): a shared device homeCore renamed (`switch_garage`
-   * → `core.switch_garage`) stays shared under its new id, its parts keeping their keys.
-   * True when something moved. Goes with core's device renames.
-   */
-  rename(from: string, to: string): boolean {
-    const choice = this.choices.devices[from];
-    if (!choice || from === to || this.choices.devices[to]) return false;
-    this.choices.devices[to] = { ...choice, key_id: choice.key_id ?? from };
-    delete this.choices.devices[from];
-    this.save();
-    return true;
-  }
-
   unshare(deviceId: string): void {
     delete this.choices.devices[deviceId];
     this.save();
