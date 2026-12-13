@@ -143,19 +143,6 @@ describe("the bridge's own choices", () => {
     expect(partsFor(lamp, "plugin.matter", "hue_lamp")).toEqual(partsFor({ ...lamp, device_id: "hue_lamp" }, "plugin.matter"));
   });
 
-  // TRANSITION(core-ids): goes with core's renames of its own devices.
-  it("keeps a renamed core device shared, with the part keys the other app knows", () => {
-    const dir = mkdtempSync(join(tmpdir(), "hcm-"));
-    const store = new BridgeStore(join(dir, "bridge.json"));
-    store.share("switch_garage", true);
-    expect(store.rename("switch_garage", "core.switch_garage")).toBe(true);
-    expect(store.get().devices).toEqual({ "core.switch_garage": { security_confirmed: true, key_id: "switch_garage" } });
-    // Said twice (the event, then the list at the next start): once is enough.
-    expect(store.rename("switch_garage", "core.switch_garage")).toBe(false);
-    const sw = dev("switch", { on: true }, { device_id: "core.switch_garage" });
-    expect(partsFor(sw, "plugin.matter", "switch_garage")).toEqual(partsFor({ ...sw, device_id: "switch_garage" }, "plugin.matter"));
-  });
-
   it("never picks a passcode Matter forbids", () => {
     const seq = [12345678, 11111111, 4242];
     expect(newPasscode(() => seq.shift()!)).toBe(4242);
