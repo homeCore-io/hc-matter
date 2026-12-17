@@ -85,7 +85,7 @@ export class HomeLink {
       if (this.ws !== ws) return;
       this.ws = null;
       if (this.closed) return;
-      this.log(code === 1008 ? "info" : "warn", `bridge: homeCore stream closed (${code}); reconnecting`);
+      this.log(code === 1008 ? "info" : "warn", `bridge: homeCore's event stream, which the Matter bridge follows, closed (code ${code}); connecting again in ${Math.round(this.backoff / 1000)}s`);
       this.retry = setTimeout(() => {
         this.retry = null;
         this.connect();

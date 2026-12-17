@@ -129,7 +129,7 @@ export class MatterPlugin extends PluginBase {
     this.enableDevicePersistence(`${this.config.matter.storageDir}/../.published-device-ids.json`);
     this.server.start();
     this.run();
-    this.bridge.start().catch((e) => this.log("error", `bridge: could not start: ${(e as Error).message}`));
+    this.bridge.start().catch((e) => this.log("error", `bridge: the Matter bridge (homeCore's devices shared with other Matter apps) could not start: ${(e as Error).message}. It stays off; the plugin page says why`));
   }
 
   onConnect(): void {
@@ -164,7 +164,7 @@ export class MatterPlugin extends PluginBase {
     this.link.close();
     // Together: the SDK gives this a second in all.
     await Promise.all([
-      this.bridge.stop().catch((e) => this.log("warn", `bridge: stopping: ${(e as Error).message}`)),
+      this.bridge.stop().catch((e) => this.log("warn", `bridge: could not stop the Matter bridge cleanly while the plugin stops: ${(e as Error).message}; stopping anyway`)),
       this.server.stop(),
     ]);
   }
@@ -183,7 +183,7 @@ export class MatterPlugin extends PluginBase {
     this.synced = true;
     if (this.config.matter.firmwareUpdates) this.firmware.start();
     this.refreshFirmwareAlerts();
-    this.log("info", `${nodes.length} Matter node(s), ${live.size} device(s)`);
+    this.log("info", `matter-server reports ${nodes.length} Matter node(s), giving ${live.size} homeCore device(s)`);
     this.refreshNotices();
   }
 
@@ -553,7 +553,7 @@ export class MatterPlugin extends PluginBase {
     this.link.connect();
     // Down until it does: said if that takes long.
     this.onLinkDown();
-    this.bridge.resume().catch((e) => this.log("error", `bridge: could not start again: ${(e as Error).message}`));
+    this.bridge.resume().catch((e) => this.log("error", `bridge: the Matter bridge could not start again after connecting to homeCore: ${(e as Error).message}. It stays off; the plugin page says why`));
   }
 
   private async backup(ctx: StreamContext, caller?: Caller | null): Promise<void> {
