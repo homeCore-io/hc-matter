@@ -94,7 +94,7 @@ export class MatterLink {
         this.backoff = 500;
         this.watch(client);
         const info = client.serverInfo;
-        this.log("info", `connected to ${info.sdk_version}, schema ${info.schema_version}, fabric ${String(info.compressed_fabric_id)}`);
+        this.log("info", `connected to matter-server ${info.sdk_version} (schema ${info.schema_version}, fabric ${String(info.compressed_fabric_id)}); reading its Matter nodes`);
         this.events.onNodes(Object.values(client.nodes).map(nodeDataOf));
       })
       .catch((e: Error) => {
@@ -144,7 +144,7 @@ export class MatterLink {
     this.client = null;
     if (this.beat) clearInterval(this.beat);
     this.beat = null;
-    this.log("warn", "lost the connection to matter-server");
+    this.log("warn", "lost the connection to matter-server; Matter devices cannot be reached until it is back, and the plugin connects again");
     this.events.onDown();
     this.schedule();
   }
