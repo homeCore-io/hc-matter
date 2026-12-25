@@ -9,28 +9,29 @@ import { devicesKey, filterCandidates, joinPieces, sha256Hex, formatManualCode, 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const STYLE = `
-:host { display: block; }
-.stack { display: grid; gap: 16px; }
-.hc-card { padding: 16px; }
-.hc-card h3 { margin: 0 0 8px; }
-p { margin: 4px 0; }
-.quiet { color: var(--ink-muted); font-size: 14px; }
-.bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 8px 0; }
+:host { display: block; color: var(--ink); }
+.stack { display: grid; gap: var(--space-4, 16px); }
+.hc-panel-body { display: flex; flex-direction: column; gap: var(--space-3, 12px); }
+p { margin: 0; }
+.bar { height: 6px; border-radius: var(--r-pill, 999px); background: var(--line); overflow: hidden; }
 .bar > span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
-.node { border-top: 1px solid var(--line); padding: 12px 0; display: grid; gap: 8px; }
+.node { border-top: 1px solid var(--line); padding: var(--space-3, 12px) var(--space-4, 16px); display: grid; gap: var(--space-2, 8px); }
 .node:first-of-type { border-top: none; }
-.node-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.node-head strong { font-size: 16px; }
-.devices { display: flex; flex-wrap: wrap; gap: 6px; }
-.devices button { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
-.share { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; padding: 12px; border-radius: var(--radius, 12px); background: var(--surface-2); }
-.share svg { border-radius: 8px; flex: none; }
-.code { font-family: var(--font-num, ui-monospace, monospace); font-size: 22px; letter-spacing: .04em; user-select: all; }
-.mt { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; user-select: all; }
-.error { color: var(--alert); }
+.node-head { display: flex; gap: var(--space-2, 8px); align-items: center; flex-wrap: wrap; }
+.node-head strong { font-size: var(--text-row); font-weight: 600; }
+.devices { display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); }
+.share { display: flex; gap: var(--space-4, 16px); flex-wrap: wrap; align-items: center; padding: var(--space-3, 12px); border-radius: var(--r-m); background: var(--surface-2); }
+.share svg { border-radius: var(--r-s); flex: none; }
+.share > div { display: grid; gap: var(--space-1, 4px); min-width: 0; }
+.code { font-family: var(--font-num, monospace); font-size: var(--text-section); letter-spacing: .04em; user-select: all; }
+.mt { font-family: var(--font-num, monospace); font-size: var(--text-small); overflow-wrap: anywhere; user-select: all; }
+.error { color: var(--state-bad, var(--alert)); font-size: var(--text-note); }
 form.hc-row > .hc-field { flex: 1 1 220px; }
-details summary { cursor: pointer; font-weight: 600; }
-table.hc-table { width: 100%; }
+form.hc-row { align-items: flex-end; }
+details summary { cursor: pointer; font-weight: 600; font-size: var(--text-body); }
+details[open] summary { margin-bottom: var(--space-3, 12px); }
+details > * + * { margin-top: var(--space-3, 12px); }
+.pick { cursor: pointer; }
 `;
 
 class MatterPage extends HTMLElement {
@@ -152,55 +153,64 @@ class MatterPage extends HTMLElement {
 	#skeleton() {
 		this.shadowRoot.innerHTML = `
 			<div class="stack">
-				<section class="hc-card" id="status"></section>
-				<section class="hc-card">
-					<h3>Pair a device</h3>
-					<p class="quiet">Enter the device's setup code: the text under its QR code, or the code another app shows when you share the device from it (Apple Home: <em>Turn On Pairing Mode</em>; Google Home: <em>Linked Matter apps &amp; services</em>; Alexa: <em>Other assistants and apps</em>).</p>
-					<form class="hc-row" id="pair-form">
-						<label class="hc-field"><span class="hc-label">Setup code</span>
-							<input name="code" autocomplete="off" spellcheck="false" placeholder="3497-011-2332 or MT:…" /></label>
-						<button class="hc-pill go" type="submit">Pair</button>
-					</form>
-					<div id="pair"></div>
+				<section class="hc-stats" id="stats" aria-label="Matter at a glance"></section>
+				<div id="status"></div>
+				<section class="hc-panel">
+					<div class="hc-panel-head"><h2>Pair a device</h2></div>
+					<div class="hc-panel-body">
+						<p class="hc-small">Enter the device's setup code: the text under its QR code, or the code another app shows when you share the device from it (Apple Home: <em>Turn On Pairing Mode</em>; Google Home: <em>Linked Matter apps &amp; services</em>; Alexa: <em>Other assistants and apps</em>).</p>
+						<form class="hc-row" id="pair-form">
+							<label class="hc-field"><span class="hc-label">Setup code</span>
+								<input class="hc-input" name="code" autocomplete="off" spellcheck="false" placeholder="3497-011-2332 or MT:" /></label>
+							<button class="hc-btn go" type="submit">Pair</button>
+						</form>
+						<div id="pair" class="hc-panel-body" style="padding:0"></div>
+					</div>
 				</section>
-				<section class="hc-card">
-					<div class="hc-head"><h3>Paired devices</h3><span class="hc-quiet" id="count"></span></div>
+				<section class="hc-panel">
+					<div class="hc-panel-head"><h2>Paired devices</h2><span class="hc-small" id="count"></span></div>
 					<div id="nodes"></div>
 				</section>
-				<section class="hc-card">
-					<h3>Share with other apps</h3>
-					<p class="quiet">Show homeCore devices to Apple Home, Google Home, Alexa or another Matter app, through one bridge they pair. Only the devices you choose.</p>
-					<div id="bridge-head"></div>
-					<div id="bridge-list" hidden>
-						<label class="hc-field"><span class="hc-label">Find a device</span><input id="bridge-find" autocomplete="off" placeholder="Name or kind" /></label>
-						<div id="bridge-rows"></div>
+				<section class="hc-panel">
+					<div class="hc-panel-head"><h2>Share with other apps</h2><span class="hc-small">Only the devices you choose</span></div>
+					<div class="hc-panel-body">
+						<p class="hc-small">Show homeCore devices to Apple Home, Google Home, Alexa or another Matter app, through one bridge they pair.</p>
+						<div id="bridge-head" class="hc-panel-body" style="padding:0"></div>
+						<div id="bridge-list" class="hc-panel-body" style="padding:0" hidden>
+							<label class="hc-field"><span class="hc-label">Find a device</span><input class="hc-input" id="bridge-find" autocomplete="off" placeholder="Name or kind" /></label>
+							<div id="bridge-rows"></div>
+						</div>
 					</div>
 				</section>
-				<section class="hc-card">
-					<h3>Backup</h3>
-					<p class="quiet">Every pairing (the devices paired here, and the apps the bridge is paired with) is kept on the runtime, not in homeCore's backup. Keep a backup file somewhere safe: it restores them all. Matter pauses for a few seconds while it is made.</p>
-					<div class="hc-row">
-						<button class="hc-pill" id="backup">Download a backup</button>
-						<label class="hc-pill" for="restore-file" style="display:inline-flex;align-items:center;cursor:pointer">Restore from a backup…</label>
-						<input id="restore-file" type="file" accept=".gz,application/gzip" hidden />
+				<section class="hc-panel">
+					<div class="hc-panel-head"><h2>Backup</h2><span class="hc-small">Kept on the runtime, not in homeCore's backup</span></div>
+					<div class="hc-panel-body">
+						<p class="hc-small">Every pairing (the devices paired here, and the apps the bridge is paired with) is in it. Keep a backup file somewhere safe: it restores them all. Matter pauses for a few seconds while it is made.</p>
+						<div class="hc-row">
+							<button class="hc-btn" id="backup">Download a backup</button>
+							<label class="hc-btn pick" for="restore-file">Restore from a backup</label>
+							<input id="restore-file" type="file" accept=".gz,application/gzip" hidden />
+						</div>
+						<p class="hc-small" id="backup-note"></p>
 					</div>
-					<p class="quiet" id="backup-note"></p>
 				</section>
-				<section class="hc-card">
+				<section class="hc-panel">
+					<div class="hc-panel-body">
 					<details>
 						<summary>Networks for new devices</summary>
-						<p class="quiet">Only for a device that is not on your network yet. A device shared from another app, or already on Wi-Fi or Thread, needs neither.</p>
+						<p class="hc-small">Only for a device that is not on your network yet. A device shared from another app, or already on Wi-Fi or Thread, needs neither.</p>
 						<form class="hc-row" id="wifi-form">
-							<label class="hc-field"><span class="hc-label">Wi-Fi network</span><input name="ssid" autocomplete="off" /></label>
-							<label class="hc-field"><span class="hc-label">Password</span><input name="password" type="password" autocomplete="new-password" /></label>
-							<button class="hc-pill" type="submit">Save Wi-Fi</button>
+							<label class="hc-field"><span class="hc-label">Wi-Fi network</span><input class="hc-input" name="ssid" autocomplete="off" /></label>
+							<label class="hc-field"><span class="hc-label">Password</span><input class="hc-input" name="password" type="password" autocomplete="new-password" /></label>
+							<button class="hc-btn" type="submit">Save Wi-Fi</button>
 						</form>
 						<form class="hc-row" id="thread-form">
-							<label class="hc-field"><span class="hc-label">Thread dataset (hex, from your border router)</span><input name="dataset" type="password" autocomplete="off" spellcheck="false" /></label>
-							<button class="hc-pill" type="submit">Save Thread</button>
+							<label class="hc-field"><span class="hc-label">Thread dataset (hex, from your border router)</span><input class="hc-input" name="dataset" type="password" autocomplete="off" spellcheck="false" /></label>
+							<button class="hc-btn" type="submit">Save Thread</button>
 						</form>
-						<p class="quiet" id="net-note"></p>
+						<p class="hc-small" id="net-note"></p>
 					</details>
+					</div>
 				</section>
 			</div>`;
 		const $ = (id) => this.shadowRoot.getElementById(id);
@@ -230,23 +240,40 @@ class MatterPage extends HTMLElement {
 		$('bridge-find').addEventListener('input', () => this.#drawBridgeRows());
 	}
 
+	#drawStats() {
+		const el = this.shadowRoot.getElementById('stats');
+		if (!el) return;
+		const s = this.#status;
+		const b = this.#bridge;
+		const stat = (label, value, note, bad = false) =>
+			`<div class="hc-stat${bad ? ' bad' : ''}"><span class="hc-eyebrow">${esc(label)}</span><span class="hc-stat-value">${esc(value)}</span><span class="hc-small">${esc(note)}</span></div>`;
+		const n = this.#nodes.length;
+		const silent = this.#nodes.filter((x) => !x.available).length;
+		const failing = s?.problem === 'failing';
+		const apps = (b?.fabrics ?? []).length;
+		el.innerHTML = [
+			stat('Paired devices', n, n ? (silent ? `${silent} not answering` : 'All answering') : 'Nothing paired yet', silent > 0),
+			stat('Matter server', s?.connected ? 'Running' : failing ? 'Keeps stopping' : 'Starting', s?.connected ? `Version ${s.version ?? ''}` : failing ? "See the plugin's log" : 'This takes a few seconds', failing),
+			stat('Networks', s?.connected ? `Wi-Fi ${s.wifi_credentials_set ? 'set' : 'not set'}` : 'Not read yet', s?.connected ? `Thread ${s.thread_credentials_set ? 'set' : 'not set'}` : 'For devices new to your network'),
+			stat('Shared out', b?.enabled ? `${b.shared ?? 0} shared` : 'Off', b?.enabled ? (apps ? `Paired with ${apps} app${apps === 1 ? '' : 's'}` : 'Not paired with an app yet') : 'Other apps see nothing'),
+		].join('');
+	}
+
 	#drawStatus() {
+		this.#drawStats();
 		const s = this.#status;
 		const el = this.shadowRoot.getElementById('status');
 		if (!el) return;
 		if (!s?.connected) {
-			el.innerHTML = `<div class="hc-row"><span class="hc-dot ${s?.problem === 'failing' ? 'bad' : 'warn'}"></span>
-				<strong>${s?.problem === 'failing' ? 'The Matter server keeps stopping' : 'The Matter server is starting'}</strong></div>
-				<p class="quiet">${esc(s?.error ?? (s?.problem === 'failing' ? "See the plugin's log, and its notices above." : 'This takes a few seconds.'))}</p>`;
+			const failing = s?.problem === 'failing';
+			el.innerHTML = `<div class="hc-notice${failing ? ' bad' : ''}" role="status"><span class="hc-notice-text">
+				<strong>${failing ? 'The Matter server keeps stopping' : 'The Matter server is starting'}</strong>
+				<span>${esc(s?.error ?? (failing ? "See the plugin's log, and its notices above." : 'This takes a few seconds.'))}</span></span></div>`;
 			return;
 		}
-		const tags = [
-			`<span class="hc-tag ${s.wifi_credentials_set ? 'good' : ''}">Wi-Fi ${s.wifi_credentials_set ? 'set' : 'not set'}</span>`,
-			`<span class="hc-tag ${s.thread_credentials_set ? 'good' : ''}">Thread ${s.thread_credentials_set ? 'set' : 'not set'}</span>`,
-			s.allow_test_devices ? '<span class="hc-tag warn">Test devices allowed</span>' : '',
-		].join(' ');
-		el.innerHTML = `<div class="hc-row"><span class="hc-dot good"></span><strong>Matter is running</strong>
-			<span class="quiet">${esc(s.version)}</span></div><div class="hc-row">${tags}</div>`;
+		el.innerHTML = s.allow_test_devices
+			? '<div class="hc-notice" role="status"><span class="hc-notice-text"><strong>Test devices allowed</strong><span>Devices without a production certificate can be paired.</span></span></div>'
+			: '';
 	}
 
 	#drawPair() {
@@ -256,10 +283,10 @@ class MatterPage extends HTMLElement {
 			el.innerHTML = '';
 			return;
 		}
-		const devices = v.devices.map((d) => `<button data-open="${esc(d.id)}">${esc(d.name)}</button>`).join('');
+		const devices = v.devices.map((d) => `<button class="hc-btn small" data-open="${esc(d.id)}">${esc(d.name)}</button>`).join('');
 		el.innerHTML = `
 			${v.running || v.done ? `<div class="bar"><span style="width:${v.percent}%"></span></div>` : ''}
-			<p class="${v.error ? 'error' : ''}">${esc(v.error ?? v.message)}</p>
+			<p class="${v.error ? 'error' : 'hc-small'}">${esc(v.error ?? v.message)}</p>
 			${devices ? `<div class="devices">${devices}</div>` : ''}`;
 		el.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => this.#host.ui.openDevice(b.dataset.open)));
 		this.shadowRoot.querySelector('#pair-form button').disabled = v.running;
@@ -270,12 +297,13 @@ class MatterPage extends HTMLElement {
 		const count = this.shadowRoot.getElementById('count');
 		if (!el) return;
 		count.textContent = this.#nodes.length ? String(this.#nodes.length) : '';
+		this.#drawStats();
 		const err = this.#nodesError ? `<p class="error">Could not read the paired devices: ${esc(this.#nodesError)}</p>` : '';
 		if (!this.#nodes.length) {
-			el.innerHTML = err || '<p class="quiet">Nothing paired yet.</p>';
+			el.innerHTML = (err ? `<div class="hc-panel-body">${err}</div>` : '') || '<div class="hc-empty"><strong>Nothing paired yet</strong><span>Pair a device with its setup code above.</span></div>';
 			return;
 		}
-		el.innerHTML = err + this.#nodes.map((n) => this.#nodeHtml(n)).join('');
+		el.innerHTML = (err ? `<div class="hc-panel-body">${err}</div>` : '') + this.#nodes.map((n) => this.#nodeHtml(n)).join('');
 	}
 
 	#nodeHtml(n) {
@@ -283,7 +311,7 @@ class MatterPage extends HTMLElement {
 		const busy = this.#busy.has(n.node_id);
 		const what = [n.vendor, n.product !== n.name ? n.product : null, n.firmware ? `firmware ${n.firmware}` : null].filter(Boolean).map(esc).join(' · ');
 		const devices = n.devices
-			.map((d) => `<button data-open="${esc(d.id)}" title="${esc(d.type)}">${d.available ? '' : '⚠ '}${esc(this.#deviceLabel(d))}</button>`)
+			.map((d) => `<button class="hc-btn small" data-open="${esc(d.id)}" title="${esc(d.type)}${d.available ? '' : ', not answering'}">${esc(this.#deviceLabel(d))}${d.available ? '' : ' <span class="hc-state bad">Offline</span>'}</button>`)
 			.join('');
 		const share = this.#share.get(n.node_id);
 		const fabrics = this.#fabrics.get(n.node_id);
@@ -291,22 +319,21 @@ class MatterPage extends HTMLElement {
 		const note = this.#notes.get(n.node_id);
 		return `<div class="node" data-node="${id}">
 			<div class="node-head">
-				<span class="hc-dot ${n.available ? 'good' : 'bad'}" title="${n.available ? 'Answering' : 'Not answering'}"></span>
 				<strong>${esc(n.name)}</strong>
-				${n.is_bridge ? '<span class="hc-tag">Bridge</span>' : ''}
-				${n.available ? '' : '<span class="hc-tag bad">Not answering</span>'}
-				${update ? `<span class="hc-tag warn">${esc(update)}</span>` : ''}
+				<span class="hc-state ${n.available ? 'good' : 'bad'}">${n.available ? 'Answering' : 'Not answering'}</span>
+				${n.is_bridge ? '<span class="hc-state tag off">Bridge</span>' : ''}
+				${update ? `<span class="hc-state tag on">${esc(update)}</span>` : ''}
 			</div>
-			${what ? `<p class="quiet">${what}</p>` : ''}
+			${what ? `<p class="hc-small">${what}</p>` : ''}
 			${devices ? `<div class="devices">${devices}</div>` : ''}
 			<div class="hc-row">
-				<button class="hc-pill" data-do="share" ${busy || !n.available ? 'disabled' : ''}>Share</button>
-				<button class="hc-pill" data-do="fabrics" ${busy || !n.available ? 'disabled' : ''}>Shared with</button>
-				<button class="hc-pill" data-do="update" ${busy || !n.available ? 'disabled' : ''}>Check firmware</button>
-				<button class="hc-pill" data-do="reinterview" ${busy || !n.available ? 'disabled' : ''}>Read again</button>
-				<button class="hc-pill danger" data-do="remove" ${busy ? 'disabled' : ''}>Remove</button>
+				<button class="hc-btn small" data-do="share" ${busy || !n.available ? 'disabled' : ''}>Share</button>
+				<button class="hc-btn small" data-do="fabrics" ${busy || !n.available ? 'disabled' : ''}>Shared with</button>
+				<button class="hc-btn small" data-do="update" ${busy || !n.available ? 'disabled' : ''}>Check firmware</button>
+				<button class="hc-btn small" data-do="reinterview" ${busy || !n.available ? 'disabled' : ''}>Read again</button>
+				<button class="hc-btn small quiet danger" data-do="remove" ${busy ? 'disabled' : ''}>Remove</button>
 			</div>
-			${note ? `<p class="${note.error ? 'error' : 'quiet'}">${esc(note.text)}</p>` : ''}
+			${note ? `<p class="${note.error ? 'error' : 'hc-small'}">${esc(note.text)}</p>` : ''}
 			${share ? this.#shareHtml(n, share) : ''}
 			${fabrics ? this.#fabricsHtml(n, fabrics) : ''}
 		</div>`;
@@ -322,31 +349,32 @@ class MatterPage extends HTMLElement {
 			${qrSvg(s.qr_code, { size: 168 })}
 			<div>
 				<p><strong>Add ${esc(n.name)} in the other app</strong></p>
-				<p class="quiet">Choose to add a Matter device there and scan this code, or type:</p>
+				<p class="hc-small">Choose to add a Matter device there and scan this code, or type:</p>
 				<p class="code">${esc(formatManualCode(s.manual_code))}</p>
 				<p class="mt">${esc(s.qr_code)}</p>
-				<p class="quiet">Open for <span data-left>${timeLeft(s.until)}</span>. It stays in homeCore either way.</p>
+				<p class="hc-small">Open for <span data-left>${timeLeft(s.until)}</span>. It stays in homeCore either way.</p>
 			</div>
 		</div>`;
 	}
 
 	#fabricsHtml(n, f) {
-		if (f === 'loading') return '<p class="quiet">Asking the device…</p>';
+		if (f === 'loading') return '<p class="hc-small">Asking the device</p>';
 		if (f.error) return `<p class="error">${esc(f.error)}</p>`;
 		const rows = f
 			.map((x) => `<tr>
 				<td>${esc(x.this_controller ? 'homeCore (this one)' : (x.vendor ?? x.label ?? `Controller ${x.vendor_id ?? ''}`))}</td>
-				<td class="quiet">${esc(x.label ?? '')}</td>
-				<td>${x.this_controller ? '' : `<button class="hc-pill danger" data-do="unshare" data-fabric="${x.fabric_index}">Remove</button>`}</td>
+				<td class="hc-small">${esc(x.label ?? '')}</td>
+				<td>${x.this_controller ? '' : `<button class="hc-btn small quiet danger" data-do="unshare" data-fabric="${x.fabric_index}">Remove</button>`}</td>
 			</tr>`)
 			.join('');
-		return `<table class="hc-table"><thead><tr><th>Paired with</th><th>Label</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+		return `<table class="hc-data hc-table"><thead><tr><th scope="col">Paired with</th><th scope="col">Label</th><th scope="col" class="end">Change</th></tr></thead><tbody>${rows}</tbody></table>`;
 	}
 
 	#drawBridge() {
 		const head = this.shadowRoot.getElementById('bridge-head');
 		const list = this.shadowRoot.getElementById('bridge-list');
 		if (!head) return;
+		this.#drawStats();
 		const b = this.#bridge;
 		const busy = this.#bridgeBusy ? 'disabled' : '';
 		// No answer at all (the request failed), as against a bridge reporting a problem.
@@ -357,31 +385,31 @@ class MatterPage extends HTMLElement {
 		}
 		const problem = b.error ? `<p class="error">${esc(b.error)}</p>` : '';
 		if (!b.enabled) {
-			head.innerHTML = `<button class="hc-pill go" data-bridge="on" ${busy}>Turn on</button>`;
+			head.innerHTML = `<div class="hc-row"><button class="hc-btn go" data-bridge="on" ${busy}>Turn on</button></div>`;
 			list.hidden = true;
 			return;
 		}
 		let pairing;
 		if (!b.running) {
-			pairing = b.error ? '' : '<p class="quiet">Starting…</p>';
+			pairing = b.error ? '' : '<p class="hc-small">Starting</p>';
 		} else if (!b.commissioned && b.qr_code) {
 			pairing = `<div class="share">${qrSvg(b.qr_code, { size: 168 })}<div>
 				<p><strong>Pair homeCore in your other app</strong></p>
-				<p class="quiet">Add a Matter device there and scan this code, or type:</p>
+				<p class="hc-small">Add a Matter device there and scan this code, or type:</p>
 				<p class="code">${esc(formatManualCode(b.manual_code))}</p>
-				<p class="quiet">It is not a certified Matter product, so the app may warn you before adding it.</p>
+				<p class="hc-small">It is not a certified Matter product, so the app may warn you before adding it.</p>
 			</div></div>`;
 		} else {
-			const apps = (b.fabrics ?? []).map((f) => `<span class="hc-tag good">${esc(vendorName(f.vendor_id, f.label))}</span>`).join(' ');
-			pairing = `<div class="hc-row"><span class="hc-dot good"></span><strong>Paired with</strong> ${apps || '—'}</div>
-				<p class="quiet">To add it to another app too, share "homeCore" from the app it is in (as for any Matter device).</p>`;
+			const apps = (b.fabrics ?? []).map((f) => `<span class="hc-state tag good">${esc(vendorName(f.vendor_id, f.label))}</span>`).join(' ');
+			pairing = `<div class="hc-row"><strong>Paired with</strong> ${apps || '<span class="hc-small">No app yet</span>'}</div>
+				<p class="hc-small">To add it to another app too, share "homeCore" from the app it is in (as for any Matter device).</p>`;
 		}
-		const note = b.has_access && !b.following_homecore ? '<p class="quiet">Connecting to homeCore…</p>' : '';
+		const note = b.has_access && !b.following_homecore ? '<p class="hc-small">Connecting to homeCore</p>' : '';
 		head.innerHTML = `${problem}${pairing}${note}
 			<div class="hc-row">
-				<span class="quiet">${b.shared} shared</span>
-				<button class="hc-pill danger" data-bridge="reset" ${busy}>Reset</button>
-				<button class="hc-pill" data-bridge="off" ${busy}>Turn off</button>
+				<span class="hc-small">${b.shared} shared</span>
+				<button class="hc-btn small" data-bridge="off" ${busy}>Turn off</button>
+				<button class="hc-btn small quiet danger" data-bridge="reset" ${busy}>Reset</button>
 			</div>`;
 		list.hidden = false;
 		this.#drawBridgeRows();
@@ -392,7 +420,7 @@ class MatterPage extends HTMLElement {
 		if (!rows) return;
 		if (this.#bridgeNote) {
 			const n = this.#bridgeNote;
-			rows.innerHTML = n.error ? `<p class="error">${esc(n.text)}</p>` : `<p class="quiet">${esc(n)}</p>`;
+			rows.innerHTML = n.error ? `<p class="error">${esc(n.text)}</p>` : `<p class="hc-small">${esc(n)}</p>`;
 			return;
 		}
 		const find = this.shadowRoot.getElementById('bridge-find').value;
@@ -400,13 +428,13 @@ class MatterPage extends HTMLElement {
 		const can = all.filter((c) => c.can_share);
 		const cannot = all.filter((c) => !c.can_share);
 		const row = (c) => `<tr>
-			<td>${esc(c.name)}${c.available ? '' : ' <span class="hc-tag bad">offline</span>'}${c.needs_confirm ? ' <span class="hc-tag warn">security</span>' : ''}</td>
-			<td class="quiet">${esc(c.shows_as)}</td>
-			<td><button class="hc-pill ${c.shared ? '' : 'go'}" data-share="${esc(c.device_id)}" data-on="${c.shared ? '0' : '1'}" ${this.#bridgeBusy ? 'disabled' : ''}>${c.shared ? 'Stop sharing' : 'Share'}</button></td>
+			<td>${esc(c.name)}${c.available ? '' : ' <span class="hc-state bad">Offline</span>'}${c.needs_confirm ? ' <span class="hc-state tag on">Security</span>' : ''}</td>
+			<td class="hc-small">${esc(c.shows_as)}</td>
+			<td class="end"><button class="hc-btn small ${c.shared ? '' : 'go'}" data-share="${esc(c.device_id)}" data-on="${c.shared ? '0' : '1'}" ${this.#bridgeBusy ? 'disabled' : ''}>${c.shared ? 'Stop sharing' : 'Share'}</button></td>
 		</tr>`;
 		rows.innerHTML = `
-			${can.length ? `<table class="hc-table"><thead><tr><th>Device</th><th>Shows as</th><th></th></tr></thead><tbody>${can.map(row).join('')}</tbody></table>` : '<p class="quiet">No device matches.</p>'}
-			${cannot.length ? `<details><summary>${cannot.length} can't be shared</summary><table class="hc-table"><tbody>${cannot.map((c) => `<tr><td>${esc(c.name)}</td><td class="quiet">${esc(c.reason)}</td></tr>`).join('')}</tbody></table></details>` : ''}`;
+			${can.length ? `<table class="hc-data hc-table"><thead><tr><th scope="col">Device</th><th scope="col">Shows as</th><th scope="col" class="end">Share</th></tr></thead><tbody>${can.map(row).join('')}</tbody></table>` : '<div class="hc-empty"><strong>No device matches</strong></div>'}
+			${cannot.length ? `<details><summary>${cannot.length} can't be shared</summary><table class="hc-data hc-table"><tbody>${cannot.map((c) => `<tr><td>${esc(c.name)}</td><td class="hc-small">${esc(c.reason)}</td></tr>`).join('')}</tbody></table></details>` : ''}`;
 	}
 
 	async #onBridgeClick(e) {
@@ -478,7 +506,7 @@ class MatterPage extends HTMLElement {
 	#startPair(code) {
 		const h = this.#host;
 		if (!looksLikeCode(code)) {
-			this.#pair = [{ stage: 'error', message: 'That is not a Matter setup code: the text of its QR code (MT:…) or 11 or 21 digits.' }];
+			this.#pair = [{ stage: 'error', message: 'That is not a Matter setup code: the text of its QR code (starting MT:) or 11 or 21 digits.' }];
 			return this.#drawPair();
 		}
 		if (typeof h.stream !== 'function') {
@@ -500,7 +528,7 @@ class MatterPage extends HTMLElement {
 	#backupNote(text, error = false) {
 		const n = this.shadowRoot.getElementById('backup-note');
 		n.textContent = text;
-		n.className = error ? 'error' : 'quiet';
+		n.className = error ? 'error' : 'hc-small';
 	}
 
 	async #backup() {
@@ -511,7 +539,7 @@ class MatterPage extends HTMLElement {
 		const events = [];
 		const run = h.stream('backup', {}, (e) => {
 			events.push(e);
-			if (e.stage === 'progress' && e.message) this.#backupNote(`${e.message}…`);
+			if (e.stage === 'progress' && e.message) this.#backupNote(e.message);
 		});
 		const end = await run.done;
 		btn.disabled = false;
@@ -541,7 +569,7 @@ class MatterPage extends HTMLElement {
 			danger: true,
 		});
 		if (!ok) return;
-		this.#backupNote('Restoring…');
+		this.#backupNote('Restoring');
 		const r = await h.upload('restore_backup', file, {}, file.name);
 		if (!r.ok) return this.#backupNote(r.error, true);
 		this.#backupNote(`Restored the backup of ${r.data.restored}. The plugin is restarting; this page catches up in a few seconds.`);
@@ -552,7 +580,7 @@ class MatterPage extends HTMLElement {
 		const note = this.shadowRoot.getElementById('net-note');
 		const r = await this.#host.action(action, params);
 		note.textContent = r.ok ? said : r.error;
-		note.className = r.ok ? 'quiet' : 'error';
+		note.className = r.ok ? 'hc-small' : 'error';
 		if (r.ok) {
 			form.reset();
 			this.#refresh();
