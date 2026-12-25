@@ -428,9 +428,9 @@ class MatterPage extends HTMLElement {
 		const can = all.filter((c) => c.can_share);
 		const cannot = all.filter((c) => !c.can_share);
 		const row = (c) => `<tr>
-			<td>${esc(c.name)}${c.available ? '' : ' <span class="hc-state bad">Offline</span>'}${c.needs_confirm ? ' <span class="hc-state tag on">Security</span>' : ''}</td>
-			<td class="hc-small">${esc(c.shows_as)}</td>
-			<td class="end"><button class="hc-btn small ${c.shared ? '' : 'go'}" data-share="${esc(c.device_id)}" data-on="${c.shared ? '0' : '1'}" ${this.#bridgeBusy ? 'disabled' : ''}>${c.shared ? 'Stop sharing' : 'Share'}</button></td>
+			<td data-label="Device">${esc(c.name)}${c.available ? '' : ' <span class="hc-state bad">Offline</span>'}${c.needs_confirm ? ' <span class="hc-state tag on">Security</span>' : ''}</td>
+			<td data-label="Shows as"><span class="hc-small">${esc(c.shows_as)}</span></td>
+			<td class="end" data-label="Share"><button class="hc-btn small ${c.shared ? '' : 'go'}" data-share="${esc(c.device_id)}" data-on="${c.shared ? '0' : '1'}" ${this.#bridgeBusy ? 'disabled' : ''}>${c.shared ? 'Stop sharing' : 'Share'}</button></td>
 		</tr>`;
 		rows.innerHTML = `
 			${can.length ? `<table class="hc-data hc-table"><thead><tr><th scope="col">Device</th><th scope="col">Shows as</th><th scope="col" class="end">Share</th></tr></thead><tbody>${can.map(row).join('')}</tbody></table>` : '<div class="hc-empty"><strong>No device matches</strong></div>'}
