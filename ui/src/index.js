@@ -23,8 +23,8 @@ p { margin: 0; }
 .share { display: flex; gap: var(--space-4, 16px); flex-wrap: wrap; align-items: center; padding: var(--space-3, 12px); border-radius: var(--r-m); background: var(--surface-2); }
 .share svg { border-radius: var(--r-s); flex: none; }
 .share > div { display: grid; gap: var(--space-1, 4px); min-width: 0; }
-.code { font-family: var(--font-num, monospace); font-size: var(--text-section); letter-spacing: .04em; user-select: all; }
-.mt { font-family: var(--font-num, monospace); font-size: var(--text-small); overflow-wrap: anywhere; user-select: all; }
+.code { font-family: var(--font-num, monospace); font-size: var(--text-section); letter-spacing: .04em; -webkit-user-select:all;user-select:all; }
+.mt { font-family: var(--font-num, monospace); font-size: var(--text-small); overflow-wrap: anywhere; -webkit-user-select:all;user-select:all; }
 .error { color: var(--state-bad, var(--alert)); font-size: var(--text-note); }
 form.hc-row > .hc-field { flex: 1 1 220px; }
 form.hc-row { align-items: flex-end; }
@@ -547,7 +547,7 @@ class MatterPage extends HTMLElement {
 		const bytes = joinPieces(events);
 		const info = end.data ?? {};
 		if (!bytes) return this.#backupNote('Part of the backup went missing on the way; try again.', true);
-		if (info.sha256 && (await sha256Hex(bytes)) !== info.sha256) return this.#backupNote('The backup arrived damaged; try again.', true);
+		if (info.sha256 && globalThis.crypto?.subtle && (await sha256Hex(bytes)) !== info.sha256) return this.#backupNote('The backup arrived damaged; try again.', true);
 		const url = URL.createObjectURL(new Blob([bytes], { type: 'application/gzip' }));
 		const a = document.createElement('a');
 		a.href = url;
