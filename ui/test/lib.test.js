@@ -1,7 +1,7 @@
 // The screen's logic, on the built modules (npm run build first).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { devicesKey, formatManualCode, looksLikeCode, pairingView, qrSvg, timeLeft, updateWords } from '../dist/lib.js';
+import { ago, devicesKey, formatManualCode, looksLikeCode, nodeHeard, nodeRank, pairingView, qrSvg, timeLeft, updateReady, updateWords } from '../dist/lib.js';
 
 test('prints manual codes the way Matter does', () => {
 	assert.equal(formatManualCode('34970112332'), '3497-011-2332');
@@ -80,4 +80,40 @@ test('refreshes for a rename or a device going away, not for a reading', () => {
 	assert.notEqual(devicesKey([{ ...plug, name_override: 'Kettle' }]), key);
 	assert.notEqual(devicesKey([{ ...plug, available: false }]), key);
 	assert.notEqual(devicesKey([]), key);
+});
+
+// ── The Devices tab's list ──────────────────────────────────────────────
+
+const plug = { node_id: '5', name: 'Plug', available: true, devices: [{ id: 'matter.5_1', available: true }] };
+const update = { id: 'plugin:plugin.matter:firmware_update:matter.5_1:5:12', device_id: 'matter.5_1' };
+
+test('an update waits when the plugin raised its alert on one of the node\'s devices', () => {
+	assert.equal(updateReady(plug, [update]), true);
+	assert.equal(updateReady(plug, [{ ...update, device_id: 'matter.6_1' }]), false);
+	assert.equal(updateReady(plug, [{ id: 'offline:matter.5_1', device_id: 'matter.5_1' }]), false);
+	assert.equal(updateReady(plug, undefined), false);
+});
+
+test('ranks trouble first: silent, a silent device, an alert, an update, the rest', () => {
+	assert.equal(nodeRank({ ...plug, available: false }, [update]), 0);
+	assert.equal(nodeRank({ ...plug, devices: [{ id: 'matter.5_1', available: false }] }, []), 1);
+	assert.equal(nodeRank(plug, [update, { id: 'low_battery:matter.5_1', device_id: 'matter.5_1' }]), 2);
+	assert.equal(nodeRank(plug, [update]), 3);
+	assert.equal(nodeRank(plug, undefined), 4);
+});
+
+test('a node was last heard when the latest of its devices was', () => {
+	const two = { devices: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] };
+	const live = (id) => ({ a: { last_seen: '2026-01-01T00:00:00Z' }, b: { last_seen: '2026-01-02T00:00:00Z' } })[id];
+	assert.equal(nodeHeard(two, live), Date.parse('2026-01-02T00:00:00Z'));
+	assert.equal(nodeHeard({ devices: [{ id: 'c' }] }, live), undefined);
+});
+
+test('says how long ago in words', () => {
+	const now = 1_000_000_000;
+	assert.equal(ago(now - 20_000, now), 'just now');
+	assert.equal(ago(now - 5 * 60_000, now), '5 min ago');
+	assert.equal(ago(now - 3 * 3_600_000, now), '3 h ago');
+	assert.equal(ago(now - 2 * 86_400_000, now), '2 d ago');
+	assert.equal(ago(undefined, now), '');
 });

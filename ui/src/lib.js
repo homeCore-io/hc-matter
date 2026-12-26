@@ -139,3 +139,52 @@ export function devicesKey(devices) {
 			.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
 	);
 }
+
+// ── The Devices tab's list: what its search, chips and sorts look at ─────
+
+/**
+ * Whether a newer firmware waits for a node: the plugin says so as a
+ * `firmware_update` alert on one of the node's devices (src/firmware.ts).
+ */
+export function updateReady(node, alerts) {
+	const ids = new Set((node.devices ?? []).map((d) => d.id));
+	return (alerts ?? []).some((a) => ids.has(a.device_id) && /^plugin:[^:]+:firmware_update:/.test(a.id));
+}
+
+/**
+ * Trouble first: a node that does not answer, then one with a device that
+ * does not, then one homeCore has an alert on, then one with an update
+ * waiting, then the rest.
+ */
+export function nodeRank(node, alerts) {
+	if (!node.available) return 0;
+	const devices = node.devices ?? [];
+	if (devices.some((d) => !d.available)) return 1;
+	const ids = new Set(devices.map((d) => d.id));
+	const mine = (alerts ?? []).filter((a) => ids.has(a.device_id));
+	if (mine.some((a) => !/^plugin:[^:]+:firmware_update:/.test(a.id))) return 2;
+	return mine.length ? 3 : 4;
+}
+
+/**
+ * When a node was last heard (ms), as homeCore knows it from the node's
+ * devices (`live(id)` gives homeCore's device); undefined when it knows none.
+ */
+export function nodeHeard(node, live) {
+	let at;
+	for (const d of node.devices ?? []) {
+		const t = Date.parse(live(d.id)?.last_seen ?? '');
+		if (Number.isFinite(t) && (at === undefined || t > at)) at = t;
+	}
+	return at;
+}
+
+/** "5 min ago", for when something was last heard. */
+export function ago(at, now = Date.now()) {
+	if (!Number.isFinite(at)) return '';
+	const s = Math.max(0, (now - at) / 1000);
+	if (s < 60) return 'just now';
+	if (s < 3600) return `${Math.round(s / 60)} min ago`;
+	if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+	return `${Math.round(s / 86400)} d ago`;
+}
