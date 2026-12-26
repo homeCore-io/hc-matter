@@ -1,7 +1,7 @@
 // The screen's logic, on the built modules (npm run build first).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { devicesKey, formatManualCode, looksLikeCode, pairingView, qrSvg, timeLeft, updateWords } from '../dist/lib.js';
+import { ago, deviceNow, deviceRows, devicesKey, formatManualCode, groupRows, kindWords, looksLikeCode, nodeHeard, nodeRank, pairingView, qrSvg, saysKey, timeLeft, updateReady, updateWords } from '../dist/lib.js';
 
 test('prints manual codes the way Matter does', () => {
 	assert.equal(formatManualCode('34970112332'), '3497-011-2332');
@@ -80,4 +80,95 @@ test('refreshes for a rename or a device going away, not for a reading', () => {
 	assert.notEqual(devicesKey([{ ...plug, name_override: 'Kettle' }]), key);
 	assert.notEqual(devicesKey([{ ...plug, available: false }]), key);
 	assert.notEqual(devicesKey([]), key);
+});
+
+// ── The Devices tab's list ──────────────────────────────────────────────
+
+const plug = { node_id: '5', name: 'Plug', available: true, devices: [{ id: 'matter.5_1', available: true }] };
+const update = { id: 'plugin:plugin.matter:firmware_update:matter.5_1:5:12', device_id: 'matter.5_1' };
+
+test('an update waits when the plugin raised its alert on one of the node\'s devices', () => {
+	assert.equal(updateReady(plug, [update]), true);
+	assert.equal(updateReady(plug, [{ ...update, device_id: 'matter.6_1' }]), false);
+	assert.equal(updateReady(plug, [{ id: 'offline:matter.5_1', device_id: 'matter.5_1' }]), false);
+	assert.equal(updateReady(plug, undefined), false);
+});
+
+test('ranks trouble first: silent, a silent device, an alert, an update, the rest', () => {
+	assert.equal(nodeRank({ ...plug, available: false }, [update]), 0);
+	assert.equal(nodeRank({ ...plug, devices: [{ id: 'matter.5_1', available: false }] }, []), 1);
+	assert.equal(nodeRank(plug, [update, { id: 'low_battery:matter.5_1', device_id: 'matter.5_1' }]), 2);
+	assert.equal(nodeRank(plug, [update]), 3);
+	assert.equal(nodeRank(plug, undefined), 4);
+});
+
+test('a node was last heard when the latest of its devices was', () => {
+	const two = { devices: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] };
+	const live = (id) => ({ a: { last_seen: '2026-01-01T00:00:00Z' }, b: { last_seen: '2026-01-02T00:00:00Z' } })[id];
+	assert.equal(nodeHeard(two, live), Date.parse('2026-01-02T00:00:00Z'));
+	assert.equal(nodeHeard({ devices: [{ id: 'c' }] }, live), undefined);
+});
+
+test('says how long ago in words', () => {
+	const now = 1_000_000_000;
+	assert.equal(ago(now - 20_000, now), 'just now');
+	assert.equal(ago(now - 5 * 60_000, now), '5 min ago');
+	assert.equal(ago(now - 3 * 3_600_000, now), '3 h ago');
+	assert.equal(ago(now - 2 * 86_400_000, now), '2 d ago');
+	assert.equal(ago(undefined, now), '');
+});
+
+// ── A paired device and the homeCore devices it provides ────────────────
+
+const bridge = {
+	node_id: '7',
+	name: 'Den Bridge',
+	available: true,
+	devices: [
+		{ id: 'matter.7_2', name: 'Shelf', type: 'light', available: false },
+		{ id: 'matter.7_3', name: 'Door', type: 'contact_sensor', available: true },
+		{ id: 'matter.7_1', name: 'Lamp', type: 'light', available: true },
+	],
+};
+const bare = { node_id: '8', name: 'Attic', available: true, devices: [] };
+
+test('the list has a row for every device, for a node with none, and for a device no node gives', () => {
+	const rows = deviceRows([bridge, bare], [{ device_id: 'matter.7_1' }, { device_id: 'matter.9_1' }]);
+	assert.deepEqual(rows.map((r) => r.d?.id ?? r.live?.device_id ?? `node ${r.node.node_id}`), ['matter.7_2', 'matter.7_3', 'matter.7_1', 'node 8', 'matter.9_1']);
+	assert.equal(rows[0].node, bridge);
+	assert.equal(rows[4].node, undefined);
+});
+
+test('rows are drawn a group per node, its devices by kind then name, saying how many it has', () => {
+	const rows = deviceRows([bridge, bare], [{ device_id: 'matter.9_1' }]);
+	// Whatever order the tools gave them, a node comes where its first row came.
+	const { groups, alone } = groupRows([rows[3], rows[2], rows[4], rows[1], rows[0]]);
+	assert.deepEqual(groups.map((g) => [g.node.node_id, g.of, g.devices.map((d) => d.name)]), [['8', 0, []], ['7', 3, ['Door', 'Lamp', 'Shelf']]]);
+	assert.deepEqual(alone, [{ device_id: 'matter.9_1' }]);
+	// Only some matched: the node with those, and how many it has.
+	const some = groupRows([rows[2]]).groups[0];
+	assert.deepEqual([some.devices.map((d) => d.name), some.of], [['Lamp'], 3]);
+});
+
+test('a device says it is not answering, or what it is set to, or that it answers', () => {
+	const [shelf, door, lamp] = bridge.devices;
+	assert.deepEqual(deviceNow(bridge, shelf, { attributes: { on: true } }), ['bad', 'Not answering']);
+	assert.deepEqual(deviceNow({ ...bridge, available: false }, lamp, { attributes: { on: true } }), ['bad', 'Not answering']);
+	assert.deepEqual(deviceNow(bridge, lamp, { attributes: { on: true, brightness_pct: 40 } }), ['on', 'On']);
+	assert.deepEqual(deviceNow(bridge, door, { attributes: { open: false } }), ['off', 'Closed']);
+	assert.deepEqual(deviceNow(bridge, door, { attributes: { locked: false } }), ['on', 'Unlocked']);
+	assert.deepEqual(deviceNow(bridge, door, { attributes: { power_w: 3 } }), ['good', 'Answering']);
+	assert.deepEqual(deviceNow(bridge, door, undefined), ['good', 'Answering']);
+});
+
+test('a kind is said in words', () => {
+	assert.equal(kindWords('contact_sensor'), 'Contact sensor');
+	assert.equal(kindWords(''), 'Device');
+});
+
+test('what the lines say changes with on, open and locked, not with a reading', () => {
+	const lamp = { device_id: 'matter.7_1', attributes: { on: true, power_w: 4 } };
+	const key = saysKey([lamp]);
+	assert.equal(saysKey([{ ...lamp, attributes: { on: true, power_w: 9 } }]), key);
+	assert.notEqual(saysKey([{ ...lamp, attributes: { on: false } }]), key);
 });

@@ -43,8 +43,8 @@ network cannot reach any device.
 
 ## Pairing
 
-On the plugin's page in homeCore (Settings › Plugins › Matter), enter the
-device's setup code: the text of its QR code (`MT:…`), or its 11- or 21-digit
+On the plugin's page in homeCore (Settings › Plugins › Matter), open
+**Devices**, choose **Pair a device** and enter the device's setup code: the text of its QR code (`MT:…`), or its 11- or 21-digit
 code. Progress shows as it goes, then the devices it brought.
 
 Pairing is over the network only. That means:
@@ -60,8 +60,14 @@ Pairing is over the network only. That means:
 
 ## The plugin's page
 
-The page lists every paired Matter device (a "node"): whether it answers, what
-it is, its firmware, and the homeCore devices it became. For each one:
+The page has two tabs of its own. **Overview** says whether Matter is working
+and what needs a look, and holds sharing with other apps, the backup and the
+networks for new devices. **Devices** lists every paired Matter device (a
+"node"): whether it answers, what it is, its firmware, when it was last heard,
+and the homeCore devices it became. Search finds one by its name, maker,
+product or the names of its devices; the list sorts by trouble first, name or
+last heard, and narrows to bridges, those with an update ready, and those not
+answering. For each one:
 
 - **Share** opens it to another app for 15 minutes and shows a QR code and a
   manual code to add it there. It stays in homeCore.

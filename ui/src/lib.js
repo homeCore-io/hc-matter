@@ -139,3 +139,135 @@ export function devicesKey(devices) {
 			.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
 	);
 }
+
+// ── The Devices tab's list: what its search, chips and sorts look at ─────
+
+/**
+ * Whether a newer firmware waits for a node: the plugin says so as a
+ * `firmware_update` alert on one of the node's devices (src/firmware.ts).
+ */
+export function updateReady(node, alerts) {
+	const ids = new Set((node.devices ?? []).map((d) => d.id));
+	return (alerts ?? []).some((a) => ids.has(a.device_id) && /^plugin:[^:]+:firmware_update:/.test(a.id));
+}
+
+/**
+ * Trouble first: a node that does not answer, then one with a device that
+ * does not, then one homeCore has an alert on, then one with an update
+ * waiting, then the rest.
+ */
+export function nodeRank(node, alerts) {
+	if (!node.available) return 0;
+	const devices = node.devices ?? [];
+	if (devices.some((d) => !d.available)) return 1;
+	const ids = new Set(devices.map((d) => d.id));
+	const mine = (alerts ?? []).filter((a) => ids.has(a.device_id));
+	if (mine.some((a) => !/^plugin:[^:]+:firmware_update:/.test(a.id))) return 2;
+	return mine.length ? 3 : 4;
+}
+
+/**
+ * When a node was last heard (ms), as homeCore knows it from the node's
+ * devices (`live(id)` gives homeCore's device); undefined when it knows none.
+ */
+export function nodeHeard(node, live) {
+	let at;
+	for (const d of node.devices ?? []) {
+		const t = Date.parse(live(d.id)?.last_seen ?? '');
+		if (Number.isFinite(t) && (at === undefined || t > at)) at = t;
+	}
+	return at;
+}
+
+/** "5 min ago", for when something was last heard. */
+export function ago(at, now = Date.now()) {
+	if (!Number.isFinite(at)) return '';
+	const s = Math.max(0, (now - at) / 1000);
+	if (s < 60) return 'just now';
+	if (s < 3600) return `${Math.round(s / 60)} min ago`;
+	if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+	return `${Math.round(s / 86400)} d ago`;
+}
+
+// ── A paired device and the homeCore devices it provides ────────────────
+
+/** A homeCore device's kind in words: "contact_sensor" is "Contact sensor". */
+export function kindWords(type) {
+	const w = String(type ?? '').replace(/_/g, ' ').trim();
+	return w ? w.charAt(0).toUpperCase() + w.slice(1) : 'Device';
+}
+
+/**
+ * What a device says now, as [tone, words]: not answering (it, or the
+ * paired device it is part of), else what it is set to where that is a
+ * plain yes or no (on, locked, open), else that it answers. `d` is the
+ * plugin's word on it, `live` homeCore's device when it has one. Readings
+ * that move all the time (power, temperature) are left to the device's page.
+ */
+export function deviceNow(node, d, live) {
+	if (!node.available || !d.available || live?.available === false) return ['bad', 'Not answering'];
+	const a = live?.attributes ?? {};
+	if (typeof a.locked === 'boolean') return a.locked ? ['good', 'Locked'] : ['on', 'Unlocked'];
+	if (typeof a.open === 'boolean') return a.open ? ['on', 'Open'] : ['off', 'Closed'];
+	if (typeof a.on === 'boolean') return a.on ? ['on', 'On'] : ['off', 'Off'];
+	return ['good', 'Answering'];
+}
+
+/**
+ * The list's rows: every homeCore device, each with the paired device (node)
+ * it is part of, so the list tools count and find devices. A node that gives
+ * no device yet is a row too (`d` undefined), or it would be nowhere; so is a
+ * device of the plugin's that no node gives (`node` undefined, `d` homeCore's
+ * own device, from `others`).
+ */
+export function deviceRows(nodes, others = []) {
+	const rows = [];
+	const taken = new Set();
+	for (const node of nodes ?? []) {
+		const devices = node.devices ?? [];
+		if (!devices.length) rows.push({ node });
+		for (const d of devices) {
+			rows.push({ node, d });
+			taken.add(d.id);
+		}
+	}
+	for (const live of others ?? []) if (!taken.has(live.device_id)) rows.push({ live });
+	return rows;
+}
+
+/**
+ * The rows the list tools left, as what is drawn: a group per node in the
+ * order its first row came, with its devices in an order that stays (by
+ * kind, then by `label(d)`), and then the devices no node gives. `of` is
+ * how many devices the node has, when only some of them matched.
+ */
+export function groupRows(rows, label = (d) => d.name ?? '') {
+	const groups = [];
+	const at = new Map();
+	const alone = [];
+	for (const r of rows) {
+		if (!r.node) {
+			alone.push(r.live);
+			continue;
+		}
+		let g = at.get(r.node.node_id);
+		if (!g) {
+			g = { node: r.node, devices: [], of: (r.node.devices ?? []).length };
+			at.set(r.node.node_id, g);
+			groups.push(g);
+		}
+		if (r.d) g.devices.push(r.d);
+	}
+	const order = (a, b) => kindWords(a.type).localeCompare(kindWords(b.type)) || label(a).localeCompare(label(b)) || String(a.id).localeCompare(String(b.id));
+	for (const g of groups) g.devices.sort(order);
+	return { groups, alone };
+}
+
+/** What the list shows of what the devices say: changes when a line's words would. */
+export function saysKey(devices) {
+	return JSON.stringify(
+		(devices ?? [])
+			.map((d) => [d.device_id, d.attributes?.locked ?? null, d.attributes?.open ?? null, d.attributes?.on ?? null])
+			.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+	);
+}

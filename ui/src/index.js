@@ -1,56 +1,31 @@
-// hc-matter's page (plugin.page): pair a device, see what is paired, share a
-// device to another app, and the rest of looking after Matter devices.
+// hc-matter's screens. Importing this defines the custom elements its
+// manifest names: the page's Overview (plugin.page, here) and its Devices tab
+// (plugin.devices, devices.js).
+//
+// Overview: is Matter working and what needs a look, sharing homeCore's
+// devices with other apps through the bridge, the backup, and the networks
+// for new devices. The paired devices, and pairing one, are on Devices.
 //
 // Everything goes through the plugin's own actions (src/admin.ts in the
 // plugin) via `host` (core/sdk/ui/index.d.ts): nothing here talks Matter.
 
-import { devicesKey, filterCandidates, joinPieces, sha256Hex, formatManualCode, looksLikeCode, pairingView, qrSvg, timeLeft, updateWords, vendorName } from './lib.js';
-
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-
-const STYLE = `
-:host { display: block; color: var(--ink); }
-.stack { display: grid; gap: var(--space-4, 16px); }
-.hc-panel-body { display: flex; flex-direction: column; gap: var(--space-3, 12px); }
-p { margin: 0; }
-.bar { height: 6px; border-radius: var(--r-pill, 999px); background: var(--line); overflow: hidden; }
-.bar > span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
-.node { border-top: 1px solid var(--line); padding: var(--space-3, 12px) var(--space-4, 16px); display: grid; gap: var(--space-2, 8px); }
-.node:first-of-type { border-top: none; }
-.node-head { display: flex; gap: var(--space-2, 8px); align-items: center; flex-wrap: wrap; }
-.node-head strong { font-size: var(--text-row); font-weight: 600; }
-.devices { display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); }
-.share { display: flex; gap: var(--space-4, 16px); flex-wrap: wrap; align-items: center; padding: var(--space-3, 12px); border-radius: var(--r-m); background: var(--surface-2); }
-.share svg { border-radius: var(--r-s); flex: none; }
-.share > div { display: grid; gap: var(--space-1, 4px); min-width: 0; }
-.code { font-family: var(--font-num, monospace); font-size: var(--text-section); letter-spacing: .04em; -webkit-user-select:all;user-select:all; }
-.mt { font-family: var(--font-num, monospace); font-size: var(--text-small); overflow-wrap: anywhere; -webkit-user-select:all;user-select:all; }
-.error { color: var(--state-bad, var(--alert)); font-size: var(--text-note); }
-form.hc-row > .hc-field { flex: 1 1 220px; }
-form.hc-row { align-items: flex-end; }
-details summary { cursor: pointer; font-weight: 600; font-size: var(--text-body); }
-details[open] summary { margin-bottom: var(--space-3, 12px); }
-details > * + * { margin-top: var(--space-3, 12px); }
-.pick { cursor: pointer; }
-`;
+import './devices.js';
+import { STYLE, devicesHref, esc } from './common.js';
+import { devicesKey, filterCandidates, joinPieces, sha256Hex, formatManualCode, qrSvg, vendorName } from './lib.js';
 
 class MatterPage extends HTMLElement {
 	#host;
 	#stopDevices;
 	#nodes = [];
 	#status = null;
-	#pair = null;
-	#share = new Map(); // node_id → { manual_code, qr_code, until }
-	#fabrics = new Map(); // node_id → fabrics | 'loading' | { error }
-	#notes = new Map(); // node_id → a line to show under it
-	#busy = new Set();
-	#tick;
 	#refreshing = null;
 	#bridge = null;
 	#candidates = [];
 	#bridgeNote = null;
 	#bridgeBusy = false;
 	#nodesError = null;
+	#nodesRead = false;
+	#older = false; // an app without the Devices tab's own screen: the devices are drawn below
 
 	constructor() {
 		super();
@@ -72,9 +47,10 @@ class MatterPage extends HTMLElement {
 	}
 
 	/**
-	 * A device's name, room or availability changed: the node list shows
-	 * them. Only those: a reading (a power-metering plug's, every few seconds)
-	 * changes nothing here, and asking the plugin again on each one was a storm.
+	 * A device's name, room or availability changed: the figures and the
+	 * bridge's list show them. Only those: a reading (a power-metering plug's,
+	 * every few seconds) changes nothing here, and asking the plugin again on
+	 * each one was a storm.
 	 */
 	#follow() {
 		this.#stopDevices?.();
@@ -90,8 +66,6 @@ class MatterPage extends HTMLElement {
 	}
 
 	connectedCallback() {
-		clearInterval(this.#tick);
-		this.#tick = setInterval(() => this.#tickShares(), 1000);
 		// Put back on the page after being taken off: follow the devices again,
 		// and catch up on what changed meanwhile.
 		if (this.#host && !this.#stopDevices) {
@@ -100,7 +74,8 @@ class MatterPage extends HTMLElement {
 		}
 	}
 	disconnectedCallback() {
-		clearInterval(this.#tick);
+		clearTimeout(this.#refreshing);
+		this.#refreshing = null;
 		this.#stopDevices?.();
 		this.#stopDevices = undefined;
 	}
@@ -112,10 +87,10 @@ class MatterPage extends HTMLElement {
 		const [status, nodes] = await Promise.all([h.action('server_status'), h.action('nodes')]);
 		this.#status = status.ok ? status.data : { connected: false, error: status.error };
 		if (nodes.ok) this.#nodes = nodes.data.nodes ?? [];
+		if (nodes.ok) this.#nodesRead = true;
 		// Kept as last read, and said: not a list that quietly stops changing.
 		this.#nodesError = nodes.ok ? null : nodes.error;
 		this.#drawStatus();
-		this.#drawNodes();
 		await this.#refreshBridge();
 	}
 
@@ -155,22 +130,6 @@ class MatterPage extends HTMLElement {
 			<div class="stack">
 				<section class="hc-stats" id="stats" aria-label="Matter at a glance"></section>
 				<div id="status"></div>
-				<section class="hc-panel">
-					<div class="hc-panel-head"><h2>Pair a device</h2></div>
-					<div class="hc-panel-body">
-						<p class="hc-small">Enter the device's setup code: the text under its QR code, or the code another app shows when you share the device from it (Apple Home: <em>Turn On Pairing Mode</em>; Google Home: <em>Linked Matter apps &amp; services</em>; Alexa: <em>Other assistants and apps</em>).</p>
-						<form class="hc-row" id="pair-form">
-							<label class="hc-field"><span class="hc-label">Setup code</span>
-								<input class="hc-input" name="code" autocomplete="off" spellcheck="false" placeholder="3497-011-2332 or MT:" /></label>
-							<button class="hc-btn go" type="submit">Pair</button>
-						</form>
-						<div id="pair" class="hc-panel-body" style="padding:0"></div>
-					</div>
-				</section>
-				<section class="hc-panel">
-					<div class="hc-panel-head"><h2>Paired devices</h2><span class="hc-small" id="count"></span></div>
-					<div id="nodes"></div>
-				</section>
 				<section class="hc-panel">
 					<div class="hc-panel-head"><h2>Share with other apps</h2><span class="hc-small">Only the devices you choose</span></div>
 					<div class="hc-panel-body">
@@ -212,11 +171,21 @@ class MatterPage extends HTMLElement {
 					</details>
 					</div>
 				</section>
+				<div id="older"></div>
 			</div>`;
 		const $ = (id) => this.shadowRoot.getElementById(id);
-		$('pair-form').addEventListener('submit', (e) => {
-			e.preventDefault();
-			this.#startPair(e.target.code.value);
+		// TRANSITION(plugin-devices-tab): remove with the app-before-0.1.125 fallback.
+		// An app from before the Devices tab took a plugin's own screen: pairing
+		// and the paired devices would be nowhere, so they stay here.
+		this.#older = !customElements.get('hc-list-tools');
+		if (this.#older) {
+			const devices = document.createElement('hc-matter-devices');
+			devices.host = this.#host;
+			$('older').append(devices);
+		}
+		$('status').addEventListener('click', (e) => {
+			const go = e.target.closest('[data-go]');
+			if (go) this.#host.ui.navigate(devicesHref(this.#host, go.dataset.go));
 		});
 		$('wifi-form').addEventListener('submit', (e) => {
 			e.preventDefault();
@@ -228,7 +197,6 @@ class MatterPage extends HTMLElement {
 			const f = e.target;
 			this.#saveNetwork('set_thread_dataset', { dataset: f.dataset.value.trim() }, f, 'Thread dataset saved.');
 		});
-		$('nodes').addEventListener('click', (e) => this.#onNodeClick(e));
 		$('backup').addEventListener('click', () => this.#backup());
 		$('restore-file').addEventListener('change', (e) => {
 			const f = e.target.files?.[0];
@@ -264,110 +232,33 @@ class MatterPage extends HTMLElement {
 		const s = this.#status;
 		const el = this.shadowRoot.getElementById('status');
 		if (!el) return;
+		const out = [];
 		if (!s?.connected) {
 			const failing = s?.problem === 'failing';
-			el.innerHTML = `<div class="hc-notice${failing ? ' bad' : ''}" role="status"><span class="hc-notice-text">
+			out.push(`<div class="hc-notice${failing ? ' bad' : ''}" role="status"><span class="hc-notice-text">
 				<strong>${failing ? 'The Matter server keeps stopping' : 'The Matter server is starting'}</strong>
-				<span>${esc(s?.error ?? (failing ? "See the plugin's log, and its notices above." : 'This takes a few seconds.'))}</span></span></div>`;
-			return;
+				<span class="hc-small">${esc(s?.error ?? (failing ? "See the plugin's log, and its notices above." : 'This takes a few seconds.'))}</span></span></div>`);
+		} else if (s.allow_test_devices) {
+			out.push('<div class="hc-notice" role="status"><span class="hc-notice-text"><strong>Test devices allowed</strong><span class="hc-small">Devices without a production certificate can be paired.</span></span></div>');
 		}
-		el.innerHTML = s.allow_test_devices
-			? '<div class="hc-notice" role="status"><span class="hc-notice-text"><strong>Test devices allowed</strong><span>Devices without a production certificate can be paired.</span></span></div>'
-			: '';
-	}
-
-	#drawPair() {
-		const el = this.shadowRoot.getElementById('pair');
-		const v = this.#pair && pairingView(this.#pair);
-		if (!v) {
-			el.innerHTML = '';
-			return;
+		// Kept as last read, and said: not figures that quietly stop changing.
+		if (this.#nodesError) {
+			out.push(`<div class="hc-notice bad" role="alert"><span class="hc-notice-text"><strong>Could not read the paired devices</strong><span class="hc-small">${esc(this.#nodesError)} The figures above are as last read.</span></span></div>`);
 		}
-		const devices = v.devices.map((d) => `<button class="hc-btn small" data-open="${esc(d.id)}">${esc(d.name)}</button>`).join('');
-		el.innerHTML = `
-			${v.running || v.done ? `<div class="bar"><span style="width:${v.percent}%"></span></div>` : ''}
-			<p class="${v.error ? 'error' : 'hc-small'}">${esc(v.error ?? v.message)}</p>
-			${devices ? `<div class="devices">${devices}</div>` : ''}`;
-		el.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => this.#host.ui.openDevice(b.dataset.open)));
-		this.shadowRoot.querySelector('#pair-form button').disabled = v.running;
-	}
-
-	#drawNodes() {
-		const el = this.shadowRoot.getElementById('nodes');
-		const count = this.shadowRoot.getElementById('count');
-		if (!el) return;
-		count.textContent = this.#nodes.length ? String(this.#nodes.length) : '';
-		this.#drawStats();
-		const err = this.#nodesError ? `<p class="error">Could not read the paired devices: ${esc(this.#nodesError)}</p>` : '';
-		if (!this.#nodes.length) {
-			el.innerHTML = (err ? `<div class="hc-panel-body">${err}</div>` : '') || '<div class="hc-empty"><strong>Nothing paired yet</strong><span>Pair a device with its setup code above.</span></div>';
-			return;
+		// What needs a look, with the way to it. The devices themselves are on Devices.
+		const silent = this.#nodes.filter((n) => !n.available);
+		if (silent.length) {
+			const names = silent.slice(0, 3).map((n) => n.name).join(', ');
+			out.push(`<div class="hc-notice bad" role="status"><span class="hc-notice-text"><strong>${silent.length === 1 ? '1 paired device is not answering' : `${silent.length} paired devices are not answering`}</strong>
+				<span class="hc-small">${esc(names)}${silent.length > 3 ? ` and ${silent.length - 3} more` : ''}</span></span>
+				${this.#older ? '' : `<button class="hc-btn small" data-go="silent">${silent.length === 1 ? 'See it' : 'See them'}</button>`}</div>`);
 		}
-		el.innerHTML = (err ? `<div class="hc-panel-body">${err}</div>` : '') + this.#nodes.map((n) => this.#nodeHtml(n)).join('');
-	}
-
-	#nodeHtml(n) {
-		const id = esc(n.node_id);
-		const busy = this.#busy.has(n.node_id);
-		const what = [n.vendor, n.product !== n.name ? n.product : null, n.firmware ? `firmware ${n.firmware}` : null].filter(Boolean).map(esc).join(' · ');
-		const devices = n.devices
-			.map((d) => `<button class="hc-btn small" data-open="${esc(d.id)}" title="${esc(d.type)}${d.available ? '' : ', not answering'}">${esc(this.#deviceLabel(d))}${d.available ? '' : ' <span class="hc-state bad">Offline</span>'}</button>`)
-			.join('');
-		const share = this.#share.get(n.node_id);
-		const fabrics = this.#fabrics.get(n.node_id);
-		const update = updateWords(n);
-		const note = this.#notes.get(n.node_id);
-		return `<div class="node" data-node="${id}">
-			<div class="node-head">
-				<strong>${esc(n.name)}</strong>
-				<span class="hc-state ${n.available ? 'good' : 'bad'}">${n.available ? 'Answering' : 'Not answering'}</span>
-				${n.is_bridge ? '<span class="hc-state tag off">Bridge</span>' : ''}
-				${update ? `<span class="hc-state tag on">${esc(update)}</span>` : ''}
-			</div>
-			${what ? `<p class="hc-small">${what}</p>` : ''}
-			${devices ? `<div class="devices">${devices}</div>` : ''}
-			<div class="hc-row">
-				<button class="hc-btn small" data-do="share" ${busy || !n.available ? 'disabled' : ''}>Share</button>
-				<button class="hc-btn small" data-do="fabrics" ${busy || !n.available ? 'disabled' : ''}>Shared with</button>
-				<button class="hc-btn small" data-do="update" ${busy || !n.available ? 'disabled' : ''}>Check firmware</button>
-				<button class="hc-btn small" data-do="reinterview" ${busy || !n.available ? 'disabled' : ''}>Read again</button>
-				<button class="hc-btn small quiet danger" data-do="remove" ${busy ? 'disabled' : ''}>Remove</button>
-			</div>
-			${note ? `<p class="${note.error ? 'error' : 'hc-small'}">${esc(note.text)}</p>` : ''}
-			${share ? this.#shareHtml(n, share) : ''}
-			${fabrics ? this.#fabricsHtml(n, fabrics) : ''}
-		</div>`;
-	}
-
-	#deviceLabel(d) {
-		const live = this.#host.devices.get?.(d.id);
-		return live ? this.#host.devices.label(live) : d.name;
-	}
-
-	#shareHtml(n, s) {
-		return `<div class="share" data-share="${esc(n.node_id)}">
-			${qrSvg(s.qr_code, { size: 168 })}
-			<div>
-				<p><strong>Add ${esc(n.name)} in the other app</strong></p>
-				<p class="hc-small">Choose to add a Matter device there and scan this code, or type:</p>
-				<p class="code">${esc(formatManualCode(s.manual_code))}</p>
-				<p class="mt">${esc(s.qr_code)}</p>
-				<p class="hc-small">Open for <span data-left>${timeLeft(s.until)}</span>. It stays in homeCore either way.</p>
-			</div>
-		</div>`;
-	}
-
-	#fabricsHtml(n, f) {
-		if (f === 'loading') return '<p class="hc-small">Asking the device</p>';
-		if (f.error) return `<p class="error">${esc(f.error)}</p>`;
-		const rows = f
-			.map((x) => `<tr>
-				<td>${esc(x.this_controller ? 'homeCore (this one)' : (x.vendor ?? x.label ?? `Controller ${x.vendor_id ?? ''}`))}</td>
-				<td class="hc-small">${esc(x.label ?? '')}</td>
-				<td>${x.this_controller ? '' : `<button class="hc-btn small quiet danger" data-do="unshare" data-fabric="${x.fabric_index}">Remove</button>`}</td>
-			</tr>`)
-			.join('');
-		return `<table class="hc-data hc-table"><thead><tr><th scope="col">Paired with</th><th scope="col">Label</th><th scope="col" class="end">Change</th></tr></thead><tbody>${rows}</tbody></table>`;
+		if (this.#nodesRead && !this.#nodes.length) {
+			out.push(`<div class="hc-notice" role="status"><span class="hc-notice-text"><strong>Nothing paired yet</strong>
+				<span class="hc-small">Pair a device with its setup code ${this.#older ? 'below' : 'on Devices'}.</span></span>
+				${this.#older ? '' : '<button class="hc-btn small go" data-go="">Pair a device</button>'}</div>`);
+		}
+		el.innerHTML = out.join('');
 	}
 
 	#drawBridge() {
@@ -486,44 +377,7 @@ class MatterPage extends HTMLElement {
 		await this.#refreshBridge();
 	}
 
-	#tickShares() {
-		const now = Date.now();
-		let expired = false;
-		for (const [id, s] of this.#share) {
-			if (s.until <= now) {
-				this.#share.delete(id);
-				expired = true;
-				continue;
-			}
-			const left = this.shadowRoot.querySelector(`[data-share="${CSS.escape(id)}"] [data-left]`);
-			if (left) left.textContent = timeLeft(s.until, now);
-		}
-		if (expired) this.#drawNodes();
-	}
-
 	// ── Doing ────────────────────────────────────────────────────────────
-
-	#startPair(code) {
-		const h = this.#host;
-		if (!looksLikeCode(code)) {
-			this.#pair = [{ stage: 'error', message: 'That is not a Matter setup code: the text of its QR code (starting MT:) or 11 or 21 digits.' }];
-			return this.#drawPair();
-		}
-		if (typeof h.stream !== 'function') {
-			this.#pair = [{ stage: 'error', message: 'Pairing here needs a newer homeCore app.' }];
-			return this.#drawPair();
-		}
-		this.#pair = [{ stage: 'progress', percent: 2, message: 'Starting' }];
-		this.#drawPair();
-		const run = h.stream('pair', { code: code.trim() }, (e) => {
-			this.#pair.push(e);
-			this.#drawPair();
-		});
-		run.done.then((end) => {
-			if (end.stage === 'complete') this.shadowRoot.querySelector('#pair-form').reset();
-			this.#refresh();
-		});
-	}
 
 	#backupNote(text, error = false) {
 		const n = this.shadowRoot.getElementById('backup-note');
@@ -586,98 +440,6 @@ class MatterPage extends HTMLElement {
 			this.#refresh();
 		}
 	}
-
-	async #onNodeClick(e) {
-		const open = e.target.closest('[data-open]');
-		if (open) return this.#host.ui.openDevice(open.dataset.open);
-		const btn = e.target.closest('[data-do]');
-		const nodeEl = e.target.closest('[data-node]');
-		if (!btn || !nodeEl) return;
-		const nodeId = nodeEl.dataset.node;
-		const n = this.#nodes.find((x) => x.node_id === nodeId);
-		if (!n) return;
-		const h = this.#host;
-		const run = async (action, params, after) => {
-			this.#busy.add(nodeId);
-			this.#notes.delete(nodeId);
-			this.#drawNodes();
-			const r = await h.action(action, { node_id: nodeId, ...params });
-			this.#busy.delete(nodeId);
-			if (!r.ok) this.#notes.set(nodeId, { error: true, text: r.error });
-			else after?.(r.data);
-			this.#drawNodes();
-			return r;
-		};
-		switch (btn.dataset.do) {
-			case 'share':
-				if (this.#share.has(nodeId)) {
-					this.#share.delete(nodeId);
-					return this.#drawNodes();
-				}
-				return run('share_node', {}, (d) =>
-					this.#share.set(nodeId, { ...d, until: Date.now() + (d.expires_in_secs ?? 900) * 1000 })
-				);
-			case 'fabrics':
-				if (this.#fabrics.has(nodeId)) {
-					this.#fabrics.delete(nodeId);
-					return this.#drawNodes();
-				}
-				this.#fabrics.set(nodeId, 'loading');
-				return run('fabrics', {}, (d) => this.#fabrics.set(nodeId, d.fabrics ?? [])).then((r) => {
-					if (!r.ok) this.#fabrics.set(nodeId, { error: r.error });
-					this.#drawNodes();
-				});
-			case 'unshare': {
-				const fabric = Number(btn.dataset.fabric);
-				const f = this.#fabrics.get(nodeId);
-				const who = Array.isArray(f) ? f.find((x) => x.fabric_index === fabric) : null;
-				const ok = await h.ui.confirm({
-					title: `Unshare ${n.name}?`,
-					body: `${who?.vendor ?? who?.label ?? 'That app'} will no longer be able to reach it. homeCore keeps it.`,
-					go: 'Unshare',
-					danger: true,
-				});
-				if (!ok) return;
-				return run('remove_fabric', { fabric_index: fabric }, () => {
-					this.#fabrics.delete(nodeId);
-					this.#notes.set(nodeId, { text: 'Unshared.' });
-				});
-			}
-			case 'update':
-				return run('check_update', {}, async (d) => {
-					if (!d.available) return this.#notes.set(nodeId, { text: 'Its firmware is up to date.' });
-					const ok = await h.ui.confirm({
-						title: `Update ${n.name} to ${d.version_string}?`,
-						body: 'It keeps working while the update downloads, and restarts at the end.',
-						go: 'Update',
-					});
-					if (!ok) return this.#notes.set(nodeId, { text: `Firmware ${d.version_string} is available.` });
-					const r = await h.action('update_firmware', { node_id: nodeId, version: d.version });
-					this.#notes.set(nodeId, r.ok ? { text: `Updating to ${d.version_string}.` } : { error: true, text: r.error });
-					this.#drawNodes();
-				});
-			case 'reinterview':
-				return run('reinterview', {}, () => {
-					this.#notes.set(nodeId, { text: 'Read again.' });
-					this.#refresh();
-				});
-			case 'remove': {
-				const ok = await h.ui.confirm({
-					title: `Remove ${n.name}?`,
-					body: 'It is taken out of homeCore and off this controller. Apps it is shared with keep it.',
-					lost: n.devices.map((d) => this.#deviceLabel(d)),
-					go: 'Remove',
-					danger: true,
-				});
-				if (!ok) return;
-				return run('remove_node', {}, () => {
-					this.#share.delete(nodeId);
-					this.#fabrics.delete(nodeId);
-					this.#refresh();
-				});
-			}
-		}
-	}
 }
 
-customElements.define('hc-matter-page', MatterPage);
+if (!customElements.get('hc-matter-page')) customElements.define('hc-matter-page', MatterPage);
