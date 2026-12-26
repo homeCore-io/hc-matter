@@ -15,6 +15,10 @@ p { margin: 0; }
 .node-head { display: flex; gap: var(--space-2, 8px); align-items: center; flex-wrap: wrap; }
 .node-head strong { font-size: var(--text-row); font-weight: 600; }
 .devices { display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); }
+.provides { display: grid; gap: var(--space-1, 4px); }
+.provides .hc-list { border: 1px solid var(--line); border-radius: var(--r-m); }
+.line { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.line .node-name { font-size: inherit; }
 .share { display: flex; gap: var(--space-4, 16px); flex-wrap: wrap; align-items: center; padding: var(--space-3, 12px); border-radius: var(--r-m); background: var(--surface-2); }
 .share svg { border-radius: var(--r-s); flex: none; }
 .share > div { display: grid; gap: var(--space-1, 4px); min-width: 0; }

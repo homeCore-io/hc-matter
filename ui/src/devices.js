@@ -1,13 +1,16 @@
 // hc-matter's Devices tab (plugin.devices): pair a device, and every paired
-// device with what it is, the homeCore devices it gives, sharing it to
-// another app, its firmware, reading it again and removing it. Found,
-// narrowed and sorted with the app's list tools (<hc-list-tools>).
+// device with what it is, sharing it to another app, its firmware, reading it
+// again and removing it, and listed inside it the homeCore devices it
+// provides, each a device in its own right. Found, narrowed and sorted with
+// the app's list tools (<hc-list-tools>), which count and search those
+// devices: a paired device shows when one of its devices matches, with the
+// ones that do.
 //
 // Everything goes through the plugin's own actions (src/admin.ts in the
 // plugin) via `host` (core/sdk/ui/index.d.ts): nothing here talks Matter.
 
 import { STYLE, esc } from './common.js';
-import { ago, devicesKey, formatManualCode, looksLikeCode, nodeHeard, nodeRank, pairingView, qrSvg, timeLeft, updateReady, updateWords } from './lib.js';
+import { ago, deviceNow, deviceRows, devicesKey, formatManualCode, groupRows, kindWords, looksLikeCode, nodeHeard, nodeRank, pairingView, qrSvg, saysKey, timeLeft, updateReady, updateWords } from './lib.js';
 
 const CHIPS = [
 	{ id: 'bridges', label: 'Bridges' },
@@ -26,6 +29,7 @@ class MatterDevices extends HTMLElement {
 	#stopDevices;
 	#stopAlerts;
 	#alerts;
+	#devices = []; // homeCore's devices of this plugin, live
 	#nodes = [];
 	#loaded = false;
 	#nodesError = null;
@@ -67,13 +71,20 @@ class MatterDevices extends HTMLElement {
 	#follow() {
 		this.#stopDevices?.();
 		let key = null;
+		let says = null;
 		this.#stopDevices = this.#host.devices.subscribe((list) => {
+			this.#devices = (list ?? []).filter((d) => d.plugin_id === this.#host.pluginId);
 			const next = devicesKey(list);
+			const nextSays = saysKey(this.#devices);
 			const first = key === null;
-			if (next === key) return;
+			const same = next === key;
+			const said = nextSays === says;
 			key = next;
+			says = nextSays;
 			// The first call is now, with what #refresh is about to read.
-			if (!first) this.#refreshSoon();
+			if (!same && !first) this.#refreshSoon();
+			// A device turned on or off, opened or locked: its line says so, with nothing to ask.
+			else if (!said && !first) this.#drawNodes();
 		});
 		// homeCore's alerts on the devices: an update that waits, and trouble.
 		this.#stopAlerts?.();
@@ -128,7 +139,7 @@ class MatterDevices extends HTMLElement {
 		this.shadowRoot.innerHTML = `
 			<div class="stack">
 				<div id="notice"></div>
-				<hc-list-tools placeholder="Find a paired device">
+				<hc-list-tools placeholder="Find a device">
 					<button class="hc-btn go" id="pair-open" aria-controls="pair-panel">Pair a device</button>
 				</hc-list-tools>
 				<section class="hc-panel" id="pair-panel" hidden>
@@ -146,6 +157,10 @@ class MatterDevices extends HTMLElement {
 				<section class="hc-panel" id="list">
 					<div class="hc-panel-head"><h2>Paired devices</h2><span class="hc-small" id="count"></span></div>
 					<div id="nodes"></div>
+				</section>
+				<section class="hc-panel" id="alone" hidden>
+					<div class="hc-panel-head"><h2>Without a paired device</h2><span class="hc-small">Devices in homeCore that nothing paired provides now</span></div>
+					<ul class="hc-list"></ul>
 				</section>
 			</div>`;
 		const $ = (id) => this.shadowRoot.getElementById(id);
@@ -172,6 +187,10 @@ class MatterDevices extends HTMLElement {
 			this.#startPair(e.target.code.value);
 		});
 		$('nodes').addEventListener('click', (e) => this.#onNodeClick(e));
+		$('alone').addEventListener('click', (e) => {
+			const open = e.target.closest('[data-open]');
+			if (open) this.#host.ui.openDevice(open.dataset.open);
+		});
 		$('pair').addEventListener('click', (e) => {
 			const open = e.target.closest('[data-open]');
 			if (open) this.#host.ui.openDevice(open.dataset.open);
@@ -217,40 +236,47 @@ class MatterDevices extends HTMLElement {
 		return !updateWords(n) && (this.#ready.has(n.node_id) || updateReady(n, this.#alerts));
 	}
 
-	/** The nodes to draw: what the list tools leave, in their order. */
-	#rows() {
-		const all = this.#nodes;
+	/**
+	 * What to draw: the paired devices the list tools leave, in their order,
+	 * each with its homeCore devices that matched, then the plugin's devices
+	 * that no paired device gives. The tools are given a row per homeCore
+	 * device (found by its own name, kind and room, and by what it is part
+	 * of), so they count devices; a sort orders the paired devices.
+	 */
+	#groups() {
 		const tools = this.#tools;
-		const rank = (n) => nodeRank(n, this.#alerts);
-		const name = (n) => n.name ?? '';
+		const label = (d) => this.#deviceLabel(d);
+		// Not before the plugin has answered: every device would look like one no node gives.
+		const rows = deviceRows(this.#nodes, this.#loaded && !this.#nodesError ? this.#devices : []);
+		const rank = (r) => (r.node ? nodeRank(r.node, this.#alerts) : r.live.available === false ? 0 : 4);
+		const name = (r) => (r.node ? (r.node.name ?? '') : this.#host.devices.label(r.live));
+		const draw = (found) => ({ ...groupRows(found, label), total: rows.length });
 		// An app from before the list tools: the whole list, trouble first.
-		if (typeof tools?.view !== 'function') return [...all].sort((a, b) => rank(a) - rank(b) || name(a).localeCompare(name(b)));
-		const heard = (n) => nodeHeard(n, (id) => this.#live(id));
-		return tools.view(all, {
-			text: (n) => [
-				name(n),
-				n.vendor,
-				n.product,
-				n.firmware,
-				n.serial_number,
-				n.is_bridge ? 'bridge' : '',
-				...(n.devices ?? []).flatMap((d) => [this.#deviceLabel(d), d.name, String(d.type ?? '').replace(/_/g, ' '), this.#live(d.id)?.room]),
-			],
+		if (typeof tools?.view !== 'function') return draw([...rows].sort((a, b) => rank(a) - rank(b) || name(a).localeCompare(name(b))));
+		const found = tools.view(rows, {
+			text: (r) => {
+				if (!r.node) return [name(r), r.live.name, kindWords(r.live.device_type), r.live.room];
+				const n = r.node;
+				const of = [n.name, n.vendor, n.product, n.firmware, n.serial_number, n.is_bridge ? 'bridge' : ''];
+				return r.d ? [...of, label(r.d), r.d.name, kindWords(r.d.type), this.#live(r.d.id)?.room, deviceNow(n, r.d, this.#live(r.d.id))[1]] : of;
+			},
 			chips: {
-				bridges: (n) => !!n.is_bridge,
-				update: (n) => this.#isReady(n),
-				silent: (n) => !n.available,
+				bridges: (r) => !!r.node?.is_bridge,
+				update: (r) => !!r.node && this.#isReady(r.node),
+				// A paired device that is not answering counts every device it provides.
+				silent: (r) => (r.node ? !r.node.available || (!!r.d && !r.d.available) : r.live.available === false),
 			},
 			sorts: {
 				trouble: rank,
 				name,
-				heard: (n) => {
-					const at = heard(n);
-					return at === undefined ? undefined : -at;
+				heard: (r) => {
+					const at = r.node ? nodeHeard(r.node, (id) => this.#live(id)) : Date.parse(r.live.last_seen ?? '');
+					return at === undefined || !Number.isFinite(at) ? undefined : -at;
 				},
 			},
 			name,
 		}).rows;
+		return draw(found);
 	}
 
 	#drawNodes() {
@@ -258,15 +284,20 @@ class MatterDevices extends HTMLElement {
 		if (!el) return;
 		this.#drawPairPanel();
 		const all = this.#nodes;
-		this.shadowRoot.getElementById('count').textContent = all.length ? String(all.length) : '';
 		// A read that failed: a notice with the reason, and the last list read.
 		this.shadowRoot.getElementById('notice').innerHTML = this.#nodesError
 			? `<div class="hc-notice bad" role="alert"><span class="hc-notice-text"><strong>Could not read the paired devices</strong><span class="hc-small">${esc(this.#nodesError)}${all.length ? ' This is the list as last read.' : ''} It is read again when a device changes, or when you open this page again.</span></span></div>`
 			: '';
+		// Asked even with nothing paired, so the tools show no "Nothing matches" from an older list.
+		const { groups, alone, total } = this.#groups();
+		const provided = all.reduce((n, x) => n + (x.devices ?? []).length, 0);
+		this.shadowRoot.getElementById('count').textContent = all.length ? `${all.length} paired, ${provided} in homeCore` : '';
+		const aloneEl = this.shadowRoot.getElementById('alone');
+		aloneEl.hidden = !alone.length;
+		aloneEl.querySelector('ul').innerHTML = alone.map((live) => this.#lineHtml(live.device_id, this.#host.devices.label(live), [kindWords(live.device_type), live.room], live.available === false ? ['bad', 'Not answering'] : ['good', 'Answering'])).join('');
 		if (!all.length) {
-			this.shadowRoot.getElementById('list').hidden = false;
-			// Asked once still, so the tools show no "Nothing matches" from an older list.
-			this.#rows();
+			// Nothing paired: said even when the search finds none of the devices left over.
+			this.shadowRoot.getElementById('list').hidden = !!total && !alone.length;
 			el.innerHTML = !this.#loaded
 				? '<div class="hc-empty"><span>Asking the Matter server</span></div>'
 				: this.#nodesError
@@ -275,12 +306,16 @@ class MatterDevices extends HTMLElement {
 			return;
 		}
 		// Nothing drawn for an empty result: the tools say "Nothing matches".
-		const rows = this.#rows();
-		el.innerHTML = rows.map((n) => this.#nodeHtml(n)).join('');
-		this.shadowRoot.getElementById('list').hidden = !rows.length;
+		el.innerHTML = groups.map((g) => this.#nodeHtml(g.node, g.devices, g.of)).join('');
+		this.shadowRoot.getElementById('list').hidden = !groups.length;
 	}
 
-	#nodeHtml(n) {
+	/** A homeCore device's line: its name (which opens it), its kind and room, and what it says now. */
+	#lineHtml(id, name, facts, [tone, words]) {
+		return `<li class="hc-item"><span class="hc-item-body line"><button class="node-name" data-open="${esc(id)}">${esc(name)}</button><span class="hc-small">${esc(facts.filter(Boolean).join(' · '))}</span></span><span class="hc-state ${tone}">${esc(words)}</span></li>`;
+	}
+
+	#nodeHtml(n, shown = n.devices, of = n.devices.length) {
 		const id = esc(n.node_id);
 		const busy = this.#busy.has(n.node_id);
 		const heard = nodeHeard(n, (d) => this.#live(d));
@@ -288,9 +323,8 @@ class MatterDevices extends HTMLElement {
 			.filter(Boolean)
 			.map(esc)
 			.join(' · ');
-		const devices = n.devices
-			.map((d) => `<button class="hc-btn small" data-open="${esc(d.id)}" title="${esc(d.type)}${d.available ? '' : ', not answering'}">${esc(this.#deviceLabel(d))}${d.available ? '' : ' <span class="hc-state bad">Offline</span>'}</button>`)
-			.join('');
+		const devices = shown.map((d) => this.#lineHtml(d.id, this.#deviceLabel(d), [kindWords(d.type), this.#live(d.id)?.room], deviceNow(n, d, this.#live(d.id)))).join('');
+		const provides = shown.length < of ? `${shown.length} of ${of} devices it provides` : 'Devices it provides';
 		const share = this.#share.get(n.node_id);
 		const fabrics = this.#fabrics.get(n.node_id);
 		const update = updateWords(n);
@@ -308,7 +342,7 @@ class MatterDevices extends HTMLElement {
 				${this.#isReady(n) ? '<span class="hc-state tag on">Update ready</span>' : ''}
 			</div>
 			${what ? `<p class="hc-small">${what}</p>` : ''}
-			${devices ? `<div class="devices">${devices}</div>` : ''}
+			${of ? `<div class="provides"><span class="hc-small">${provides}</span><ul class="hc-list" aria-label="Devices ${esc(n.name)} provides">${devices}</ul></div>` : '<p class="hc-small">It provides no homeCore device yet.</p>'}
 			<div class="hc-row">
 				<button class="hc-btn small" data-do="share" ${busy || !n.available ? 'disabled' : ''}>Share</button>
 				<button class="hc-btn small" data-do="fabrics" ${busy || !n.available ? 'disabled' : ''}>Shared with</button>

@@ -174,6 +174,7 @@ class MatterPage extends HTMLElement {
 				<div id="older"></div>
 			</div>`;
 		const $ = (id) => this.shadowRoot.getElementById(id);
+		// TRANSITION(plugin-devices-tab): remove with the app-before-0.1.125 fallback.
 		// An app from before the Devices tab took a plugin's own screen: pairing
 		// and the paired devices would be nowhere, so they stay here.
 		this.#older = !customElements.get('hc-list-tools');
