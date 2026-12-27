@@ -38,6 +38,10 @@ declare module "homecore-plugin-sdk" {
     constructor(actions?: Action[], opts?: { configSchema?: object; configDescriptor?: object; alertKinds?: unknown[]; apiScopes?: string[] });
   }
 
+  /** The keys homeCore adds to every command for its own bookkeeping. */
+  export const COMMAND_METADATA_KEYS: readonly string[];
+  /** A command without homeCore's own keys: what it asks of the device. */
+  export function commandFields(command: unknown): Record<string, unknown>;
   export const Concurrency: { SINGLE: string; MULTI: string };
   export const RequiresRole: { ADMIN: string; USER: string; READ_ONLY: string; SIGNED_IN: string };
 

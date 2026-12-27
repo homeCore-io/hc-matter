@@ -4,7 +4,7 @@
 // fabric, pairs, subscribes to every node and keeps their attributes. This
 // plugin turns that into homeCore devices (devices.ts), state and commands.
 
-import { Capabilities, PluginBase, PluginNotice, type Caller, type StreamContext } from "homecore-plugin-sdk";
+import { Capabilities, PluginBase, PluginNotice, commandFields, type Caller, type StreamContext } from "homecore-plugin-sdk";
 import type { NodesChangedDetail } from "@matter-server/ws-client";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -370,7 +370,7 @@ export class MatterPlugin extends PluginBase {
     try {
       for (const op of plan.ops) await this.send(client, node.node_id, op);
     } catch (e) {
-      this.log("warn", `${d.name} (${deviceId}) refused ${JSON.stringify(stripMeta(payload))}: ${(e as Error).message}`);
+      this.log("warn", `${d.name} (${deviceId}) refused ${JSON.stringify(commandFields(payload))}: ${(e as Error).message}`);
       // Say again what it is, so nothing shows the change as made; and the
       // state that follows is not this command's doing.
       this.causes.delete(deviceId);
@@ -678,11 +678,7 @@ export class MatterPlugin extends PluginBase {
   }
 }
 
-function stripMeta(p: Record<string, unknown>): Record<string, unknown> {
-  const { _hc, ...rest } = p;
-  void _hc;
-  return rest;
-}
+
 
 /** What went wrong pairing, in words a person can act on. */
 export function pairingError(e: Error & { reason?: string; errorCode?: number }): string {

@@ -307,6 +307,15 @@ describe("refinements", () => {
     expect(commandFor(node, plug, { brightness_pct: 50 }).error).toMatch(/cannot be set: brightness_pct/);
     expect(commandFor(node, plug, { transition_ms: 500 }).error).toBeUndefined();
   });
+
+  it("does not count homeCore's own keys as something to set", () => {
+    const node = fixture();
+    const plug = byName(devicesOf(node), "Kettle Plug");
+    const plan = commandFor(node, plug, { on: true, _hc: { command_id: "c-1" }, correlation_id: "r-1" });
+    expect(plan.error).toBeUndefined();
+    expect(plan.ignored).toEqual([]);
+    expect(plan.ops).toHaveLength(1);
+  });
 });
 
 describe("remotes", () => {

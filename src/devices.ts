@@ -11,6 +11,7 @@
 // the same table in reverse, so a trait keeps "which attribute means what" in
 // one place.
 
+import { commandFields } from "homecore-plugin-sdk";
 import { createHash } from "node:crypto";
 import { Attr, Cluster, DeviceTypes, Feature, Global, deviceTypeName } from "./clusters.js";
 import {
@@ -1017,7 +1018,9 @@ export function commandFor(node: NodeData, device: Device, payload: Record<strin
   const f = findDevice(node, device);
   if (!f) return { ops: [], ignored: [], error: "the device is no longer on its node" };
   const c: Ctx = { v: f.view, kind: f.kind };
-  const p = Object.fromEntries(Object.entries(payload).filter(([k]) => k !== "_hc"));
+  // Without homeCore's own keys, or every command sent through the API is
+  // answered "Ignored correlation_id".
+  const p = commandFields(payload);
   const ops: MatterOp[] = [];
   const handled = new Set<string>();
   // What this device takes: a trait's keys are all it could ever take (a
