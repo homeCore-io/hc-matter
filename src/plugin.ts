@@ -679,8 +679,9 @@ export class MatterPlugin extends PluginBase {
 }
 
 function stripMeta(p: Record<string, unknown>): Record<string, unknown> {
-  const { _hc, ...rest } = p;
+  const { _hc, correlation_id, ...rest } = p;
   void _hc;
+  void correlation_id;
   return rest;
 }
 

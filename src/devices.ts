@@ -1017,7 +1017,9 @@ export function commandFor(node: NodeData, device: Device, payload: Record<strin
   const f = findDevice(node, device);
   if (!f) return { ops: [], ignored: [], error: "the device is no longer on its node" };
   const c: Ctx = { v: f.view, kind: f.kind };
-  const p = Object.fromEntries(Object.entries(payload).filter(([k]) => k !== "_hc"));
+  // Without homeCore's own keys, or every command sent through the API is
+  // answered "Ignored correlation_id". (The SDK's commandFields from 0.4.18.)
+  const p = Object.fromEntries(Object.entries(payload).filter(([k]) => k !== "_hc" && k !== "correlation_id"));
   const ops: MatterOp[] = [];
   const handled = new Set<string>();
   // What this device takes: a trait's keys are all it could ever take (a
