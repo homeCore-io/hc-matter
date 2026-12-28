@@ -7,7 +7,7 @@ import { rmSync } from "node:fs";
 import type { Log } from "../server.js";
 import type { MatterBridge } from "./bridge.js";
 import { HomeLink } from "./home.js";
-import { BRIDGE_KIND_NAMES, homeName, needsSecurityConfirm, partsFor, type HomeDevice } from "./model.js";
+import { BRIDGE_KIND_NAMES, bridgeMark, homeName, needsSecurityConfirm, partsFor, type HomeDevice } from "./model.js";
 import { BridgeStore } from "./store.js";
 
 export const BRIDGE_SCOPES = ["devices:read", "devices:command"];
@@ -201,7 +201,7 @@ export class BridgeService {
         const { MatterBridge } = await import("./bridge.js");
         const c = this.store.get();
         this.bridge = new MatterBridge(`${this.dataDir}/bridge`, { passcode: c.passcode, discriminator: c.discriminator }, this.log,
-          (id, body) => this.home.command(id, body), this.port);
+          (id, body) => this.home.command(id, body), this.port, bridgeMark(this.pluginId));
       }
       await this.bridge.start();
       this.problem = null;

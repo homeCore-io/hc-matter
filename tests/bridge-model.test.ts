@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { clusterState, colorCommand, commandFrom, needsSecurityConfirm, partKey, partsFor, whyRefused, type HomeDevice } from "../src/bridge/model.js";
+import { clusterState, colorCommand, commandFrom, needsSecurityConfirm, partKey, partsFor, whyRefused, type HomeDevice, bridgeMark, fromMatter } from "../src/bridge/model.js";
 import { candidates } from "../src/bridge/service.js";
 import { BridgeStore, newPasscode } from "../src/bridge/store.js";
 
@@ -28,6 +28,12 @@ describe("what a homeCore device can be", () => {
 
   it("never offers a device that came from Matter", () => {
     expect(partsFor(dev("light", { on: true }, { plugin_id: "plugin.matter" }), "plugin.matter")).toHaveProperty("reason");
+    // Another copy's Matter devices are Matter devices too: either copy's bridge would loop them.
+    expect(partsFor(dev("light", { on: true }, { plugin_id: "plugin.matter" }), "plugin.matter-2")).toHaveProperty("reason");
+    expect(partsFor(dev("light", { on: true }, { plugin_id: "plugin.matter-2" }), "plugin.matter")).toHaveProperty("reason");
+    expect(partsFor(dev("light", { on: true }, { plugin_id: "plugin.matterhorn" }), "plugin.matter")).not.toHaveProperty("reason");
+    expect(fromMatter("plugin.hue")).toBe(false);
+    expect([bridgeMark("plugin.matter"), bridgeMark("plugin.matter-2"), bridgeMark("plugin.hue")]).toEqual(["", "2", ""]);
   });
 
   it("keeps endpoint ids to what matter.js accepts", () => {

@@ -73,6 +73,21 @@ export function partKey(deviceId: string, suffix = ""): string {
   return suffix && key === base.slice(0, 60) ? `${base.slice(0, 60 - suffix.length)}${suffix}` : key;
 }
 
+/** Whether a device came from this package: the plugin or any copy of it (plugin.matter-2). */
+export function fromMatter(pluginId: string | null | undefined): boolean {
+  return /^plugin\.matter(-[a-z0-9-]+)?$/.test(pluginId ?? "");
+}
+
+/**
+ * How a copy's bridge is told from the first's in the other app: nothing for
+ * the first (its serial and name stay as they were paired), the copy's mark
+ * for another ("-2", so "homecore-bridge-2" and "homeCore 2").
+ */
+export function bridgeMark(pluginId: string): string {
+  const m = /^plugin\.matter-(.+)$/.exec(pluginId);
+  return m ? m[1]! : "";
+}
+
 /** The name the house uses for it. */
 export function homeName(d: HomeDevice): string {
   return (d.name_override?.trim() || d.name || d.device_id).trim();
@@ -86,6 +101,7 @@ export function homeName(d: HomeDevice): string {
  */
 export function partsFor(d: HomeDevice, ownPluginId: string, keyId: string = d.device_id): BridgePart[] | { reason: string } {
   if (d.plugin_id === ownPluginId) return { reason: "It is a Matter device already: share it from this plugin's paired devices instead." };
+  if (fromMatter(d.plugin_id)) return { reason: "It is a Matter device already, paired by another copy of this plugin: share it from that copy's paired devices instead." };
   const t = d.device_type ?? "";
   const key = partKey(keyId);
   switch (t) {

@@ -191,6 +191,8 @@ export class MatterBridge {
     private readonly send: (deviceId: string, body: Record<string, unknown>) => Promise<void>,
     /** Settable: a second copy of the plugin (another fabric) needs another. */
     private readonly port: number = BRIDGE_PORT,
+    /** A copy's mark ("2"), so two bridges in one home are two accessories; empty for the first. */
+    private readonly mark: string = "",
   ) {}
 
   get running(): boolean {
@@ -224,8 +226,8 @@ export class MatterBridge {
         vendorId: VendorId(0xfff1),
         productName: "Matter bridge",
         productId: 0x8001,
-        nodeLabel: "homeCore",
-        serialNumber: "homecore-bridge",
+        nodeLabel: this.mark ? `homeCore ${this.mark}`.slice(0, 32) : "homeCore",
+        serialNumber: this.mark ? `homecore-bridge-${this.mark}`.slice(0, 32) : "homecore-bridge",
       },
     } as any);
     try {
