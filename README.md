@@ -9,6 +9,11 @@ and in Apple Home, Google Home or Alexa at once (Matter's "multi-admin"): pair
 it in its usual app, choose that app's option to share it, and pair the code
 that gives you here.
 
+It works the other way too: homeCore's own devices can be shown to those apps
+as one Matter bridge.
+
+Setting it up is in the docs: https://homecore.io/docs/plugins/matter
+
 ## How it works
 
 ```
