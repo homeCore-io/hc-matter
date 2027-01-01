@@ -25,6 +25,12 @@ export interface SharedChoice {
    * long as the device stays shared.
    */
   key_id?: string;
+  /**
+   * The kinds of its bridge parts when it was last shown (`plug`,
+   * `dimmable_light`, ...). What another device must also be to take its
+   * place, known even once the device itself is gone from homeCore.
+   */
+  kinds?: string[];
 }
 
 /** Passcodes Matter forbids (§ 5.1.7.1): all one digit, and the two runs. */
@@ -81,8 +87,41 @@ export class BridgeStore {
   }
 
   share(deviceId: string, securityConfirmed: boolean): void {
-    const keyId = this.choices.devices[deviceId]?.key_id;
-    this.choices.devices[deviceId] = { ...(securityConfirmed ? { security_confirmed: true } : {}), ...(keyId ? { key_id: keyId } : {}) };
+    const before = this.choices.devices[deviceId];
+    this.choices.devices[deviceId] = {
+      ...(securityConfirmed ? { security_confirmed: true } : {}),
+      ...(before?.key_id ? { key_id: before.key_id } : {}),
+      ...(before?.kinds ? { kinds: before.kinds } : {}),
+    };
+    this.save();
+  }
+
+  /** Remember the kinds of a shared device's parts, when they changed. */
+  setKinds(deviceId: string, kinds: string[]): void {
+    const c = this.choices.devices[deviceId];
+    if (!c || JSON.stringify(c.kinds ?? null) === JSON.stringify(kinds)) return;
+    c.kinds = kinds;
+    this.save();
+  }
+
+  /**
+   * The choice made for `from` is now `to`'s: homeCore uses `to` in its
+   * place. Its parts keep the key they were named from, so the other apps
+   * see the same parts. Returns what to hand `restore` to undo it.
+   */
+  rekey(from: string, to: string): { from: string; to: string; choice: SharedChoice } | null {
+    const choice = this.choices.devices[from];
+    if (!choice || this.choices.devices[to]) return null;
+    delete this.choices.devices[from];
+    this.choices.devices[to] = { ...choice, key_id: choice.key_id ?? from };
+    this.save();
+    return { from, to, choice };
+  }
+
+  /** Undo a `rekey` that could not be finished. */
+  restore(undo: { from: string; to: string; choice: SharedChoice }): void {
+    delete this.choices.devices[undo.to];
+    this.choices.devices[undo.from] = undo.choice;
     this.save();
   }
 

@@ -10,6 +10,9 @@ import { HomeLink } from "./home.js";
 import { BRIDGE_KIND_NAMES, bridgeMark, homeName, needsSecurityConfirm, partsFor, type HomeDevice } from "./model.js";
 import { BridgeStore } from "./store.js";
 
+/** Where the bridge names a device, as homeCore shows it. */
+const PLACE = "Matter bridge, shared with other apps";
+
 export const BRIDGE_SCOPES = ["devices:read", "devices:command"];
 
 export const BRIDGE_ACTIONS = [
@@ -47,6 +50,24 @@ export const BRIDGE_ACTIONS = [
       },
     },
     timeoutMs: 30_000,
+  }),
+  new Action({
+    id: "device_references",
+    label: "Devices the bridge names",
+    description: "The homeCore devices the bridge shares, for homeCore to show where a device is used. device_ids narrows it to those.",
+    params: { type: "object", properties: { device_ids: { type: "array", items: { type: "string" } } } },
+  }),
+  new Action({
+    id: "replace_device_reference",
+    requiresRole: RequiresRole.ADMIN,
+    label: "Share another device in one's place",
+    description: "When homeCore replaces a device: the bridge shares `to` where it shared `from`, as the same part in the other apps, if both show as the same kind. Needs to_device (the new device as homeCore knows it); dry_run only says what would change.",
+    params: {
+      type: "object",
+      required: ["from", "to"],
+      properties: { from: { type: "string" }, to: { type: "string" }, to_device: { type: "object" }, dry_run: { type: "boolean" } },
+    },
+    timeoutMs: 10_000,
   }),
   new Action({
     id: "bridge_reset",
@@ -276,6 +297,7 @@ export class BridgeService {
       await this.bridge.unshare(id);
       return;
     }
+    this.store.setKinds(id, parts.map((p) => p.kind));
     await this.bridge.share(d, parts);
   }
 
@@ -305,6 +327,10 @@ export class BridgeService {
         if (!this.enabled) return { devices: [], note: "Turn the bridge on to choose devices." };
         if (!this.synced) return { devices: [], note: "Still reading homeCore's devices." };
         return { devices: candidates(this.devices.values(), new Set(Object.keys(this.store.get().devices)), this.pluginId) };
+      case "device_references":
+        return { references: this.references(Array.isArray(params.device_ids) ? params.device_ids.map(String) : null) };
+      case "replace_device_reference":
+        return this.serial(() => this.replace(String(params.from ?? ""), String(params.to ?? ""), params.to_device, params.dry_run === true, who));
       case "bridge_share":
         return this.share(String(params.device_id ?? ""), params.shared === true, params.confirm_security === true, who);
       case "bridge_reset":
@@ -327,6 +353,85 @@ export class BridgeService {
       default:
         return undefined;
     }
+  }
+
+  // ── homeCore replacing a device ─────────────────────────────────────────
+
+  /** The devices the bridge shares (homeCore's `device_references`), on or off. */
+  private references(only: string[] | null): Record<string, unknown>[] {
+    return Object.keys(this.store.get().devices)
+      .filter((id) => !only || only.includes(id))
+      .map((id) => ({ id: "shared", device_id: id, where: PLACE }));
+  }
+
+  /**
+   * homeCore uses `to` in `from`'s place (`replace_device_reference`): share
+   * `to` as the same part, or say why not and change nothing. The other apps
+   * know a part by its key, so `to` takes `from`'s, and only when it shows as
+   * the same kind of part: a part that changed kind would be another device
+   * there. One that can be unlocked or opened is never shared without the
+   * confirmation it needs.
+   */
+  private async replace(from: string, to: string, toDevice: unknown, dryRun: boolean, who: string): Promise<Record<string, unknown>> {
+    if (!from || !to || from === to) throw new Error("replace_device_reference needs two different ids, from and to");
+    const choice = this.store.get().devices[from];
+    // Nothing shared under the old id: nothing to do (also the answer to a second run).
+    if (!choice) return { places: [] };
+    const refused = (reason: string) => {
+      this.log("warn", `bridge: not sharing ${to} in place of ${from}: ${reason} The bridge keeps ${from} as it is; change what is shared on the Matter bridge page`);
+      return { places: [{ id: "shared", where: PLACE, result: "refused", reason }] };
+    };
+
+    const given = toDevice && typeof toDevice === "object" && typeof (toDevice as HomeDevice).device_id === "string" ? (toDevice as HomeDevice) : undefined;
+    const d = given ?? this.devices.get(to);
+    if (!d) return refused(`The bridge does not know the device ${to} yet.`);
+    const name = homeName(d);
+    if (this.store.get().devices[to]) {
+      return refused(`${name} is already shared in its own right, as its own part in the other apps. Both stay as they are: stop sharing the old device on the Matter bridge page if it is no longer wanted.`);
+    }
+    const keyId = choice.key_id ?? from;
+    const parts = partsFor(d, this.pluginId, keyId);
+    if (!Array.isArray(parts)) return refused(`${name} can't be shared: ${parts.reason}`);
+
+    // What the old device shows as: from the device while homeCore has it, else as last shown.
+    const old = this.devices.get(from);
+    const oldParts = old ? partsFor(old, this.pluginId, keyId) : null;
+    const oldKinds = Array.isArray(oldParts) ? oldParts.map((p) => p.kind) : choice.kinds;
+    if (!oldKinds) {
+      return refused(`The bridge does not know what the old device showed as (homeCore no longer has it), so it can't tell that ${name} is the same kind. Share ${name} on the Matter bridge page.`);
+    }
+    const kinds = parts.map((p) => p.kind);
+    if (JSON.stringify(oldKinds) !== JSON.stringify(kinds)) {
+      const names = (ks: string[]) => ks.map((k) => BRIDGE_KIND_NAMES[k as keyof typeof BRIDGE_KIND_NAMES] ?? k).join(" and ");
+      return refused(`The old device shows as ${names(oldKinds)} and ${name} would show as ${names(kinds)}: the other apps would see a different device. Stop sharing the old one and share ${name} on the Matter bridge page.`);
+    }
+    if (needsSecurityConfirm(d) && !choice.security_confirmed) {
+      return refused(`${name} can be unlocked or opened, and the old device was shared without that confirmation. Share ${name} on the Matter bridge page, which asks for it.`);
+    }
+    if (dryRun) return { places: [{ id: "shared", where: PLACE, result: "would_change" }] };
+
+    const undo = this.store.rekey(from, to);
+    if (!undo) return { places: [] };
+    const known = this.devices.get(to);
+    this.devices.set(to, { ...known, ...d, schema: d.schema ?? known?.schema });
+    try {
+      if (this.bridge) {
+        const shown = this.devices.get(to)!;
+        this.store.setKinds(to, kinds);
+        await this.bridge.rekey(from, shown, partsFor(shown, this.pluginId, keyId) as typeof parts);
+      }
+    } catch (e) {
+      // Not done: as it was, so running it again can finish it.
+      this.store.restore(undo);
+      try {
+        await this.place(from);
+      } catch (again) {
+        this.log("warn", `bridge: could not show ${from} again after ${to} could not take its place: ${describe(again)}. It is shown again when homeCore next reports it or the plugin restarts`);
+      }
+      return refused(`${name} could not be put on the bridge: ${describe(e)}.`);
+    }
+    this.log("info", `bridge: ${name} (${to}) is shared in place of ${from}, as the same part, for ${who} replacing the device in homeCore`);
+    return { places: [{ id: "shared", where: PLACE, result: "changed" }] };
   }
 
   private status(): Record<string, unknown> {
