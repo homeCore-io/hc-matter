@@ -333,6 +333,27 @@ export class MatterBridge {
     if (this.aggregator) await this.addParts(s);
   }
 
+  /**
+   * The parts shared for `fromId` are now `device`'s: homeCore uses it in the
+   * other's place. With the same parts the endpoints stay as they are (the
+   * other apps keep them, with their room, scenes and automations) and only
+   * the label and state follow the new device.
+   */
+  async rekey(fromId: string, device: HomeDevice, parts: BridgePart[]): Promise<void> {
+    const before = this.shared.get(fromId);
+    if (before && !this.shared.has(device.device_id)) {
+      // What was waiting to be sent was meant for the old device.
+      if (before.timer) clearTimeout(before.timer);
+      if (before.resync) clearTimeout(before.resync);
+      before.timer = null;
+      before.resync = null;
+      before.pending = {};
+      this.shared.delete(fromId);
+      this.shared.set(device.device_id, before);
+    }
+    await this.share(device, parts);
+  }
+
   async unshare(deviceId: string): Promise<void> {
     const s = this.shared.get(deviceId);
     if (!s) return;
