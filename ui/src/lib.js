@@ -213,6 +213,7 @@ export function kindWords(type) {
 export function deviceNow(node, d, live) {
 	if (!node.available || !d.available || live?.available === false) return ['bad', 'Not answering'];
 	const a = live?.attributes ?? {};
+	if (d.type === 'lock' && live && typeof a.locked !== 'boolean') return ['bad', 'Lock state not known'];
 	if (typeof a.locked === 'boolean') return a.locked ? ['good', 'Locked'] : ['on', 'Unlocked'];
 	if (typeof a.open === 'boolean') return a.open ? ['on', 'Open'] : ['off', 'Closed'];
 	if (typeof a.on === 'boolean') return a.on ? ['on', 'On'] : ['off', 'Off'];

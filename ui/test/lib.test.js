@@ -182,3 +182,9 @@ test('the Overview looks again until everything is up', () => {
 	assert.equal(waiting(up, { enabled: true, running: true, has_access: true, following_homecore: false }), true);
 	assert.equal(waiting(up, { enabled: true, running: true, has_access: true, following_homecore: true }), false);
 });
+
+test('a lock that can not say is not shown as fine', () => {
+	const node = { available: true };
+	assert.deepEqual(deviceNow(node, { type: 'lock', available: true }, { attributes: { locked: null } }), ['bad', 'Lock state not known']);
+	assert.deepEqual(deviceNow(node, { type: 'lock', available: true }, { attributes: { locked: true } }), ['good', 'Locked']);
+});

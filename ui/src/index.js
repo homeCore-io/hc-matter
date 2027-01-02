@@ -90,7 +90,8 @@ class MatterPage extends HTMLElement {
 		const [status, nodes] = await Promise.all([h.action('server_status'), h.action('nodes')]);
 		this.#status = status.ok ? status.data : { connected: false, error: status.error };
 		if (nodes.ok) this.#nodes = nodes.data.nodes ?? [];
-		if (nodes.ok) this.#nodesRead = true;
+		// An empty list from a plugin still reading it is not "nothing paired".
+		if (nodes.ok) this.#nodesRead = nodes.data.reading !== true;
 		// Kept as last read, and said: not a list that quietly stops changing.
 		this.#nodesError = nodes.ok ? null : nodes.error;
 		this.#drawStatus();
@@ -227,7 +228,7 @@ class MatterPage extends HTMLElement {
 		const failing = s?.problem === 'failing';
 		const apps = (b?.fabrics ?? []).length;
 		el.innerHTML = [
-			stat('Paired devices', n, n ? (silent ? `${silent} not answering` : 'All answering') : 'Nothing paired yet', silent > 0),
+			stat('Paired devices', n || this.#nodesRead ? n : 'Reading', n ? (silent ? `${silent} not answering` : 'All answering') : this.#nodesRead ? 'Nothing paired yet' : 'From the Matter server', silent > 0),
 			stat('Matter server', s?.connected ? 'Running' : failing ? 'Keeps stopping' : 'Starting', s?.connected ? `Version ${s.version ?? ''}` : failing ? "See the plugin's log" : 'This takes a few seconds', failing),
 			stat('Networks', s?.connected ? `Wi-Fi ${s.wifi_credentials_set ? 'set' : 'not set'}` : 'Not read yet', s?.connected ? `Thread ${s.thread_credentials_set ? 'set' : 'not set'}` : 'For devices new to your network'),
 			stat('Shared out', b?.enabled ? `${b.shared ?? 0} shared` : 'Off', b?.enabled ? (apps ? `Paired with ${apps} app${apps === 1 ? '' : 's'}` : 'Not paired with an app yet') : 'Other apps see nothing'),
