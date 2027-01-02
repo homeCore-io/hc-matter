@@ -68,6 +68,8 @@ export interface Device {
   schema: Schema;
   /** A remote's buttons: the endpoint of button 1, 2, … */
   buttons?: number[];
+  /** Those of them that say a press and never a release. */
+  noRelease?: number[];
 }
 
 export interface CommandPlan {
@@ -686,6 +688,7 @@ const airQuality: Trait = {
 };
 
 const SWITCH_LATCHING = 1 << 0;
+const SWITCH_RELEASE = 1 << 2;
 
 /**
  * A remote's buttons, as homeCore's remotes have them (hc-caseta's Picos):
@@ -732,12 +735,17 @@ export function buttonPatches(device: Device, endpoint: number, eventId: number,
   const n = i + 1;
   const b = `button_${n}`;
   const d = (data ?? {}) as Record<string, unknown>;
+  // Which was used last is never cleared: of the moment, so one told long
+  // after (the broker was away) starts no automation.
+  const last = { last_button: n, _hc: { momentary: ["last_button"] } };
   const field = (name: string, id: string) => num(d[name] ?? d[id]);
   switch (eventId) {
     case 0: // SwitchLatched
-      return [{ [b]: field("newPosition", "0"), last_button: n }];
+      return [{ [b]: field("newPosition", "0"), ...last }];
     case 1: // InitialPress
-      return [{ [b]: "press", pushed: n, last_button: n }, { pushed: null }];
+      // One that never says it was let go is cleared, or its next press would
+      // be no change. That is no change either (`known`): nothing happened.
+      return [{ [b]: "press", pushed: n, ...last }, device.noRelease?.includes(endpoint) ? { pushed: null, [b]: null, _hc: { known: [b] } } : { pushed: null }];
     case 2: // LongPress
       return [{ [b]: "hold", held: n }, { held: null }];
     case 3: // ShortRelease
@@ -978,7 +986,7 @@ export function devicesOf(node: NodeData, idFor: IdFor): Device[] {
       id: idFor(local),
       nodeId, endpoint: f.endpoint, name, kind: f.kind,
       matterType: f.types.map(deviceTypeName).join(", "), schema,
-      ...(f.buttons ? { buttons: f.buttons } : {}),
+      ...(f.buttons ? { buttons: f.buttons, noRelease: f.buttons.filter((ep) => !(f.view.features(Cluster.Switch, ep) & (SWITCH_LATCHING | SWITCH_RELEASE))) } : {}),
     };
   });
 }

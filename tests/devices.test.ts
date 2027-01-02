@@ -337,12 +337,20 @@ describe("remotes", () => {
 
   it("turn presses into what homeCore's remotes say, set then cleared", () => {
     const [d] = devicesOf(node);
-    expect(buttonPatches(d, 2, 1, { newPosition: 1 })).toEqual([{ button_2: "press", pushed: 2, last_button: 2 }, { pushed: null }]);
+    expect(buttonPatches(d, 2, 1, { newPosition: 1 })).toEqual([{ button_2: "press", pushed: 2, last_button: 2, _hc: { momentary: ["last_button"] } }, { pushed: null }]);
     expect(buttonPatches(d, 2, 2, { "0": 1 })).toEqual([{ button_2: "hold", held: 2 }, { held: null }]);
     expect(buttonPatches(d, 2, 4, {})).toEqual([{ button_2: "release", released: 2 }, { released: null }]);
     expect(buttonPatches(d, 3, 6, { totalNumberOfPressesCounted: 2 })).toEqual([{ double_tapped: 3 }, { double_tapped: null }]);
     expect(buttonPatches(d, 3, 6, { "1": 1 })).toEqual([]);
     expect(buttonPatches(d, 9, 1, {})).toEqual([]);
+  });
+
+  it("clear a button that never says it was let go, as no change, so its next press is one", () => {
+    // MomentarySwitch alone; and the same with a release.
+    const only = (features: number) => devicesOf({ ...node, attributes: { "0/40/3": "Bell", "0/40/18": "bell-1", ...sw(1, features) } })[0]!;
+    const pressed = { button_1: "press", pushed: 1, last_button: 1, _hc: { momentary: ["last_button"] } };
+    expect(buttonPatches(only(0b10), 1, 1, {})).toEqual([pressed, { pushed: null, button_1: null, _hc: { known: ["button_1"] } }]);
+    expect(buttonPatches(only(0b110), 1, 1, {})).toEqual([pressed, { pushed: null }]);
   });
 
   it("behind a bridge are one remote per bridged device", () => {
@@ -362,7 +370,7 @@ describe("remotes", () => {
     const n: NodeData = { node_id: 7, available: true, is_bridge: false, attributes: { "0/40/3": "Rocker", ...sw(1, 1), "1/59/1": 2 } };
     const [d] = devicesOf(n);
     expect(stateOf(n, d)).toMatchObject({ button_1: 2 });
-    expect(buttonPatches(d, 1, 0, { newPosition: 1 })).toEqual([{ button_1: 1, last_button: 1 }]);
+    expect(buttonPatches(d, 1, 0, { newPosition: 1 })).toEqual([{ button_1: 1, last_button: 1, _hc: { momentary: ["last_button"] } }]);
   });
 
   it("follow a latching switch's position on any of its buttons, not only the first", () => {
