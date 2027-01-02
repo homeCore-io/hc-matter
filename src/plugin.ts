@@ -27,6 +27,12 @@ const PAIR_TIMEOUT_MS = 5 * 60_000;
 const RESTART_NOTICE_AFTER_MS = 15_000;
 /** And this long before its devices show as unavailable: no command can reach them. */
 const UNREACHABLE_AFTER_MS = 60_000;
+/** A server that runs and has not answered for this long is stuck: it is ended and started again. */
+const STUCK_AFTER_MS = 5 * 60_000;
+/** But not more often than this: what keeps getting stuck is not cured by it. */
+const STUCK_AGAIN_MS = 60 * 60_000;
+/** How long the notice says that it had to be killed. */
+const KILLED_NOTICE_MS = 24 * 60 * 60_000;
 /** A command that had to wait longer than this for the one before it is not carried out any more. */
 const TURN_MS = 10_000;
 const LEVEL_RANK: Record<string, number> = { trace: 0, debug: 1, info: 2, warn: 3, error: 4 };
@@ -50,6 +56,9 @@ export class MatterPlugin extends PluginBase {
   /** How long it is down, by the timers, not the clock, which may be set meanwhile. */
   private down: "no" | "a while" | "long" = "no";
   private downTimers: NodeJS.Timeout[] = [];
+  /** When a stuck server was last ended (performance.now()), and when one last had to be killed. */
+  private endedAt: number | null = null;
+  private killedAt: Date | null = null;
   /** The command each device is on, which its next one waits for. */
   private readonly turns = new Map<string, Promise<void>>();
   /** Nodes are known only once the link has listed them; until then reconcile nothing. */
@@ -136,6 +145,8 @@ export class MatterPlugin extends PluginBase {
     if (existsSync(join(ui, "manifest.json"))) this.withUiDir(ui, this.version);
     this.enableDevicePersistence(`${this.config.matter.storageDir}/../.published-device-ids.json`);
     this.server.start();
+    // Not there yet: one that gets stuck as it starts is noticed too.
+    this.onLinkDown();
     this.run();
     this.bridge.start().catch((e) => this.log("error", `bridge: the Matter bridge (homeCore's devices shared with other Matter apps) could not start: ${(e as Error).message}. It stays off; the plugin page says why`));
   }
@@ -328,13 +339,38 @@ export class MatterPlugin extends PluginBase {
       }),
       after(UNREACHABLE_AFTER_MS, () => {
         this.down = "long";
-        this.log("warn", "the Matter server has been gone for a minute, so its devices show as unavailable until it is back");
+        this.log("warn", "the Matter server has not answered for a minute, so its devices show as unavailable until it does");
+        this.refreshNotices();
         for (const d of this.devices.values()) {
           const node = this.nodes.get(d.nodeId);
           if (node) this.publishChanges(d, node);
         }
       }),
+      after(STUCK_AFTER_MS, () => this.endStuckServer()),
     ];
+  }
+
+  /**
+   * The link has been down for minutes. When the server runs all the same, it
+   * is stuck, and nothing else would end it. Looked at again each minute until
+   * the link is back.
+   */
+  private endStuckServer(): void {
+    const again = setTimeout(() => this.endStuckServer(), 60_000);
+    again.unref?.();
+    this.downTimers = [again]; // the earlier ones have all gone off
+    // One that keeps stopping by itself is young, and is started again already.
+    if ((this.server.runningFor ?? 0) < STUCK_AFTER_MS) return;
+    if (this.endedAt !== null && performance.now() - this.endedAt < STUCK_AGAIN_MS) return;
+    this.endedAt = performance.now();
+    this.log("error", `the Matter server has answered nothing for ${STUCK_AFTER_MS / 60_000} minutes though it runs; asking it to stop, to start it again`);
+    this.server.endStuck(() => {
+      this.killedAt = new Date();
+      this.log("error", "the Matter server was stuck and did not stop when asked, so it was ended by force and is started again. What it had not saved is lost; if a device is missing after this, restore the last backup of the pairings");
+      this.refreshNotices();
+      const t = setTimeout(() => this.refreshNotices(), KILLED_NOTICE_MS + 1000);
+      t.unref?.();
+    });
   }
 
   // ── Notices ────────────────────────────────────────────────────────────────
@@ -342,8 +378,13 @@ export class MatterPlugin extends PluginBase {
   private refreshNotices(): void {
     const notices: PluginNotice[] = [];
     if (this.serverProblem) notices.push(this.serverProblem);
-    else if (!this.link.connected && this.synced && this.down !== "no") {
+    else if (!this.link.connected && (this.down === "long" || (this.synced && this.down !== "no"))) {
       notices.push(PluginNotice.warning("matter_server_restarting", "The Matter server is not answering: it is restarting, or stuck. Matter devices can't be reached until it is back."));
+    }
+    if (this.killedAt && Date.now() - this.killedAt.getTime() < KILLED_NOTICE_MS) {
+      notices.push(PluginNotice.warning("matter_server_killed", "The Matter server was stuck and had to be ended by force. It was started again.", {
+        remedy: "Check that all Matter devices are there. If one is missing, restore the last backup on the Matter page.",
+      }));
     }
     if (this.synced && this.nodes.size === 0) {
       notices.push(PluginNotice.info("no_devices", "No Matter devices are paired yet.", {

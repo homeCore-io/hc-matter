@@ -62,6 +62,8 @@ const MIN_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 60_000;
 /** Up this long counts as having started; a crash after that resets the backoff. */
 const HEALTHY_AFTER_MS = 30_000;
+/** A server that is stuck gets this long to save and go after SIGTERM, before it is killed. */
+export const STUCK_STOP_MS = 3 * 60_000;
 
 export interface ServerEvents {
   /** The socket accepts connections. */
@@ -79,6 +81,8 @@ export class MatterServerProcess {
   private crashes = 0;
   private restartTimer: NodeJS.Timeout | null = null;
   private tail: string[] = [];
+  private startedAt = 0;
+  private killTimer: NodeJS.Timeout | null = null;
   readonly socket: string;
 
   constructor(
@@ -107,6 +111,7 @@ export class MatterServerProcess {
       env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: this.settings.storageDir, NODE_ENV: "production" },
     });
     this.child = child;
+    this.startedAt = performance.now();
     // The lifeline pipe: an error on it (EPIPE, as the server goes) would
     // otherwise be unhandled and end the plugin. Said; the exit is handled.
     child.stdin?.on("error", (e) => this.log("debug", `matter-server stdin: ${e.message}`));
@@ -147,6 +152,8 @@ export class MatterServerProcess {
       gone = true;
       clearInterval(watch);
       clearTimeout(healthy);
+      if (this.killTimer) clearTimeout(this.killTimer);
+      this.killTimer = null;
       this.child = null;
       if (this.stopping) return;
       const ranFor = Date.now() - started;
@@ -181,6 +188,8 @@ export class MatterServerProcess {
    */
   async stop(waitMs = 800): Promise<boolean> {
     this.stopping = true;
+    if (this.killTimer) clearTimeout(this.killTimer);
+    this.killTimer = null;
     if (this.restartTimer) clearTimeout(this.restartTimer);
     const child = this.child;
     if (!child || child.exitCode !== null) return true;
@@ -193,6 +202,30 @@ export class MatterServerProcess {
       child.stdin?.end();
       child.kill("SIGTERM");
     });
+  }
+
+  /** How long this run of it has lasted, or null when it is not running. */
+  get runningFor(): number | null {
+    return this.child ? performance.now() - this.startedAt : null;
+  }
+
+  /**
+   * End one that runs and answers nothing; it is started again when it has
+   * gone. Asked first, with minutes to close its storage. Killed only when it
+   * ignores that: stuck for good, it saves nothing anyway, and no Matter
+   * device can be reached until it is gone. `killed` is told of that.
+   */
+  endStuck(killed: () => void, waitMs = STUCK_STOP_MS): void {
+    const child = this.child;
+    if (!child || this.stopping || this.killTimer) return;
+    child.kill("SIGTERM");
+    this.killTimer = setTimeout(() => {
+      this.killTimer = null;
+      if (this.child !== child) return;
+      killed();
+      child.kill("SIGKILL");
+    }, waitMs);
+    this.killTimer.unref?.();
   }
 
   /** Start it again after stop (a backup pauses it). */

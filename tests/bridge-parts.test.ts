@@ -46,3 +46,24 @@ describe("a lock on the bridge", () => {
     expect(shown().bridgedDeviceBasicInformation.reachable).toBe(true);
   });
 });
+
+describe("a door contact on the bridge", () => {
+  const contact = (open: unknown): HomeDevice => ({ device_id: "zwave.10", name: "Back door", device_type: "contact_sensor", plugin_id: "plugin.zwave", available: true, attributes: { open } });
+  const said = () => {
+    const s = bridge.shared.get("zwave.10").parts[0].endpoint.state;
+    return [s.bridgedDeviceBasicInformation.reachable, s.booleanState.stateValue];
+  };
+
+  it("does not read closed before homeCore knows", async () => {
+    await share(contact(null));
+    expect(said()[0]).toBe(false);
+    await bridge.setState("zwave.10", { open: true });
+    expect(said()).toEqual([true, false]);
+    await bridge.setState("zwave.10", { open: null });
+    expect(said()[0]).toBe(false);
+    await bridge.setAvailable("zwave.10", true);
+    expect(said()[0]).toBe(false);
+    await bridge.setState("zwave.10", { open: false });
+    expect(said()).toEqual([true, true]);
+  });
+});

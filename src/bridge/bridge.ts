@@ -32,7 +32,7 @@ import { WaterLeakDetectorDevice } from "@matter/main/devices/water-leak-detecto
 import { LightSensorDevice } from "@matter/main/devices/light-sensor";
 import { createHash } from "node:crypto";
 import type { Log } from "../server.js";
-import { DEADBAND_C, clusterState, colorCommand, commandFrom, hasAutoMode, homeName, whyRefused, type BridgeKind, type BridgePart, type HomeDevice } from "./model.js";
+import { DEADBAND_C, clusterState, colorCommand, commandFrom, hasAutoMode, homeName, reachable, whyRefused, type BridgeKind, type BridgePart, type HomeDevice } from "./model.js";
 
 /** The controller (matter-server) has 5540. */
 export const BRIDGE_PORT = 5541;
@@ -157,7 +157,8 @@ const WATCHED: Record<string, string[]> = {
 
 interface Shared {
   device: HomeDevice;
-  parts: { part: BridgePart; endpoint: AnyEndpoint }[];
+  /** `shown`: whether the endpoint says it is reachable. */
+  parts: { part: BridgePart; endpoint: AnyEndpoint; shown?: boolean }[];
   pending: Record<string, unknown>;
   timer: NodeJS.Timeout | null;
   /** Puts homeCore's state back after a change it can't take. */
@@ -314,9 +315,6 @@ export class MatterBridge {
     const sameParts = before && JSON.stringify(before.parts.map((p) => p.part)) === JSON.stringify(parts);
     if (before && sameParts) {
       const renamed = homeName(before.device) !== homeName(device);
-      // Changed while homeCore's stream was away: no event will say it.
-      const reachable = device.available !== false;
-      const turned = (before.device.available !== false) !== reachable;
       before.device = device;
       // A rename is a new label on the same endpoint: re-creating it would
       // make the other app forget its room, scenes and automations for it.
@@ -327,8 +325,10 @@ export class MatterBridge {
           await this.safeSet(endpoint, { bridgedDeviceBasicInformation: { nodeLabel: label } }, device.device_id);
         }
       }
-      if (turned) await this.setAvailable(device.device_id, reachable);
+      // Its state, and whether it can be reached: that may have changed while
+      // homeCore's stream was away, and no event will say it.
       await this.applyState(before);
+      await this.showReachable(before);
       return;
     }
     if (before) await this.unshare(device.device_id);
@@ -385,7 +385,8 @@ export class MatterBridge {
       for (const p of s.parts) {
         const suffix = p.part.key.endsWith("_rh") ? " humidity" : "";
         if (p.part.kind === "window_covering") coverActions.set(p.part.key, (action) => this.queue(s, { action }));
-        p.endpoint = makeEndpoint(p.part, `${homeName(s.device)}${suffix}`, uniqueIdFor(p.part.key), s.device.available !== false);
+        p.shown = reachable(p.part, s.device);
+        p.endpoint = makeEndpoint(p.part, `${homeName(s.device)}${suffix}`, uniqueIdFor(p.part.key), p.shown);
         await this.aggregator!.add(p.endpoint);
         this.watch(s, p.part, p.endpoint);
       }
@@ -477,14 +478,23 @@ export class MatterBridge {
     if (!s) return;
     s.device = { ...s.device, attributes: current };
     await this.applyState(s);
+    // After its value: one that is known now must not show the old one first.
+    await this.showReachable(s);
   }
 
   async setAvailable(deviceId: string, available: boolean): Promise<void> {
     const s = this.shared.get(deviceId);
     if (!s) return;
     s.device = { ...s.device, available };
-    for (const { endpoint } of s.parts) {
-      if (endpoint) await this.safeSet(endpoint, { bridgedDeviceBasicInformation: { reachable: available } }, deviceId);
+    await this.showReachable(s);
+  }
+
+  private async showReachable(s: Shared): Promise<void> {
+    for (const p of s.parts) {
+      const now = reachable(p.part, s.device);
+      if (!p.endpoint || p.shown === now) continue;
+      p.shown = now;
+      await this.safeSet(p.endpoint, { bridgedDeviceBasicInformation: { reachable: now } }, s.device.device_id);
     }
   }
 

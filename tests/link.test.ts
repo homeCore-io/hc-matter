@@ -1,5 +1,9 @@
 // The two long-lived connections noticing a peer that stops answering without
 // closing. Loopback only: nothing here speaks Matter.
+import { mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import { HomeLink } from "../src/bridge/home.js";
@@ -23,6 +27,29 @@ describe("the link to matter-server", () => {
       link.close();
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("a server stuck while it is connected to", () => {
+  it("is connected to again once it is gone", async () => {
+    const socket = join(mkdtempSync(join(tmpdir(), "hc-matter-link-")), "s.sock");
+    const http = createServer();
+    const mute = new WebSocketServer({ server: http });
+    let connections = 0;
+    mute.on("connection", () => connections++);
+    await new Promise<void>((r) => http.listen(socket, r));
+    const link = new MatterLink(socket, () => {}, { onNodes: () => {}, onNodeChanged: () => {}, onDown: () => {} });
+    try {
+      link.connect();
+      await vi.waitFor(() => expect(connections).toBe(1));
+      // Killed: its connections close.
+      for (const c of mute.clients) c.terminate();
+      await vi.waitFor(() => expect(connections).toBe(2), { timeout: 5000 });
+    } finally {
+      link.close();
+      for (const c of mute.clients) c.terminate();
+      await new Promise((r) => http.close(r));
     }
   });
 });

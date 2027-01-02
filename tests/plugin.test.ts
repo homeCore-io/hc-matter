@@ -330,3 +330,41 @@ describe("a Matter server that does not come back", () => {
     }
   });
 });
+
+describe("a Matter server that runs and answers nothing", () => {
+  it("is ended after five minutes, once an hour at most, and not when it only keeps restarting", () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const h = harness({});
+      const notices: string[][] = [];
+      h.plugin.notices = { set: (list: { code: string }[]) => notices.push(list.map((n) => n.code)) };
+      let young = true;
+      const endStuck = vi.fn();
+      Object.defineProperty(h.plugin.server, "runningFor", { get: () => (young ? 1000 : 10 * 60_000) });
+      h.plugin.server.endStuck = endStuck;
+      h.plugin.link.client = null;
+      h.plugin.onLinkDown();
+      vi.advanceTimersByTime(6 * 60_000);
+      expect(endStuck).not.toHaveBeenCalled();
+      young = false;
+      vi.advanceTimersByTime(61_000);
+      expect(endStuck).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(50 * 60_000);
+      expect(endStuck).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(11 * 60_000);
+      expect(endStuck).toHaveBeenCalledTimes(2);
+      // Killed: said for a day.
+      endStuck.mock.calls[1]![0]();
+      expect(notices.at(-1)).toContain("matter_server_killed");
+      h.plugin.onNodes([fixture()]);
+      vi.advanceTimersByTime(3 * 3_600_000);
+      expect(endStuck).toHaveBeenCalledTimes(2);
+      expect(notices.at(-1)).toContain("matter_server_killed");
+      vi.advanceTimersByTime(22 * 3_600_000);
+      expect(notices.at(-1)).not.toContain("matter_server_killed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

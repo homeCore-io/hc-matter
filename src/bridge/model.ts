@@ -340,6 +340,19 @@ export function clusterState(part: BridgePart, a: Record<string, unknown>): Reco
   return out;
 }
 
+/** Sensors whose Matter value is a plain yes or no, with no way to say "not known". */
+const YES_OR_NO = new Set<BridgeKind>(["contact_sensor", "occupancy_sensor", "water_leak"]);
+
+/**
+ * Whether a part is shown as reachable. One of a sensor homeCore has no value
+ * for is not: it would read "closed" or "dry", which nobody has said. It is
+ * still there, or the other app would forget its room and automations.
+ */
+export function reachable(part: BridgePart, d: HomeDevice): boolean {
+  if (d.available === false) return false;
+  return !YES_OR_NO.has(part.kind) || Object.keys(clusterState(part, d.attributes)).length > 0;
+}
+
 /** A change another app made, as matter.js reports it: cluster, attribute, new value. */
 export interface MatterChange {
   cluster: string;

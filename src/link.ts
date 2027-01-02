@@ -66,7 +66,7 @@ export class MatterLink {
     }
     const url = `ws+unix://${this.socket}:/ws`;
     const client = new MatterClient(url, {
-      wsFactory: (u: string) => new WebSocket(u) as never,
+      wsFactory: (u: string) => new WebSocket(u, { handshakeTimeout: 20_000 }) as never,
       logger: {
         debug: () => {},
         info: (m: string) => this.log("debug", `matter link: ${m}`),

@@ -47,3 +47,43 @@ describe("the launcher", () => {
     expect(readFileSync(join(dir, "closed"), "utf8")).toBe("fabric");
   }, 15_000);
 });
+
+describe("a stuck server", () => {
+  // The built one: it starts the launcher beside it.
+  async function run(program: string, waitMs: number) {
+    const { MatterServerProcess: Built } = (await import(new URL("../out/server.js", import.meta.url).href)) as { MatterServerProcess: typeof MatterServerProcess };
+    const dir = mkdtempSync(join(tmpdir(), "hc-matter-stuck-"));
+    const bin = join(dir, "bin.mjs");
+    writeFileSync(bin, program.replaceAll("SAVED", JSON.stringify(join(dir, "saved"))));
+    const said: string[] = [];
+    const exits: (string | null)[] = [];
+    const p = new Built({ ...settings(), storageDir: join(dir, "store"), socketPath: join(dir, "s.sock") }, (_l, m) => said.push(m), { onReady: () => {}, onExit: (_c, signal) => exits.push(signal) }, process.execPath, bin);
+    p.start();
+    await vi.waitFor(() => expect(said.some((m) => m.includes("up"))).toBe(true), { timeout: 5000 });
+    const killed = vi.fn();
+    p.endStuck(killed, waitMs);
+    await vi.waitFor(() => expect(exits.length).toBe(1), { timeout: 8000 });
+    const restarts = (p as unknown as { restartTimer: unknown }).restartTimer !== null;
+    await p.stop();
+    return { dir, killed, exits, restarts };
+  }
+
+  it("that still can, saves and goes by itself", async () => {
+    const r = await run(`
+      import { writeFileSync } from "node:fs";
+      const t = setInterval(() => {}, 1000);
+      process.on("SIGTERM", () => setTimeout(() => { writeFileSync(SAVED, "fabric"); clearInterval(t); }, 500));
+      console.log("up");`, 6000);
+    expect(r.killed).not.toHaveBeenCalled();
+    expect(r.exits).toEqual([null]);
+    expect(readFileSync(join(r.dir, "saved"), "utf8")).toBe("fabric");
+    expect(r.restarts).toBe(true);
+  }, 15_000);
+
+  it("that cannot is killed, and started again", async () => {
+    const r = await run('process.on("SIGTERM", () => {}); console.log("up"); for (;;);', 1000);
+    expect(r.killed).toHaveBeenCalledOnce();
+    expect(r.exits).toEqual(["SIGKILL"]);
+    expect(r.restarts).toBe(true);
+  }, 15_000);
+});

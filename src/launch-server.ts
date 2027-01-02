@@ -23,6 +23,8 @@ process.stdin.on("end", () => {
   setTimeout(() => process.exit(0), 11_000).unref();
 });
 process.stdin.resume();
+// Watching it must not keep a server alive that was asked to stop and is done.
+(process.stdin as unknown as { unref?(): void }).unref?.();
 // Its log goes to the plugin. With the plugin gone that is a closed pipe, and
 // a write to one would end the process before it has closed its storage.
 for (const out of [process.stdout, process.stderr]) out.on("error", () => undefined);
