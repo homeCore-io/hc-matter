@@ -85,7 +85,7 @@ function makeEndpoint(part: BridgePart, name: string, uniqueId: string, reachabl
       { id, ...bridged, colorControl: { ...color, currentX: 0x5000, currentY: 0x5400 } } as any),
     plug: () => new Endpoint(OnOffPlugInUnitDevice.with(B), { id, ...bridged }),
     door_lock: () => new Endpoint(DoorLockDevice.with(B, DoorLockServer),
-      { id, ...bridged, doorLock: { lockState: 1, lockType: 0, actuatorEnabled: true, operatingMode: 0 } } as any),
+      { id, ...bridged, doorLock: { lockState: null, lockType: 0, actuatorEnabled: true, operatingMode: 0 } } as any),
     window_covering: () => new Endpoint(
       WindowCoveringDevice.with(B, coverServer(!!part.positioned)),
       { id, ...bridged, windowCovering: part.positioned
@@ -314,6 +314,9 @@ export class MatterBridge {
     const sameParts = before && JSON.stringify(before.parts.map((p) => p.part)) === JSON.stringify(parts);
     if (before && sameParts) {
       const renamed = homeName(before.device) !== homeName(device);
+      // Changed while homeCore's stream was away: no event will say it.
+      const reachable = device.available !== false;
+      const turned = (before.device.available !== false) !== reachable;
       before.device = device;
       // A rename is a new label on the same endpoint: re-creating it would
       // make the other app forget its room, scenes and automations for it.
@@ -324,6 +327,7 @@ export class MatterBridge {
           await this.safeSet(endpoint, { bridgedDeviceBasicInformation: { nodeLabel: label } }, device.device_id);
         }
       }
+      if (turned) await this.setAvailable(device.device_id, reachable);
       await this.applyState(before);
       return;
     }

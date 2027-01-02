@@ -45,7 +45,7 @@ export class HomeLink {
     if (this.closed || !this.access || this.ws) return;
     const { url, key } = this.access;
     const wsUrl = `${url.replace(/^http/, "ws")}/events/stream?snapshot=true&type=${TYPES.join(",")}&token=${encodeURIComponent(key)}`;
-    const ws = new WebSocket(wsUrl);
+    const ws = new WebSocket(wsUrl, { handshakeTimeout: 10_000 });
     this.ws = ws;
     // A stream that dies without closing (a host that went away, a NAT that
     // forgot it) would leave the bridge showing old state for good: ping, and

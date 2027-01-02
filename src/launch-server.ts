@@ -16,11 +16,16 @@ if (!bin) {
 }
 
 process.stdin.on("end", () => {
-  // matter-server closes its storage on SIGTERM; give it a moment, then go.
+  // matter-server closes its storage on SIGTERM. It ends by itself when that
+  // is done; cut off before, the pairings may be half written. A plugin
+  // runtime gives what a plugin leaves behind 12 seconds.
   process.kill(process.pid, "SIGTERM");
-  setTimeout(() => process.exit(0), 3000).unref();
+  setTimeout(() => process.exit(0), 11_000).unref();
 });
 process.stdin.resume();
+// Its log goes to the plugin. With the plugin gone that is a closed pipe, and
+// a write to one would end the process before it has closed its storage.
+for (const out of [process.stdout, process.stderr]) out.on("error", () => undefined);
 
 // matter-server reads its options from process.argv, as if run directly.
 process.argv = [process.argv[0], bin, ...args];

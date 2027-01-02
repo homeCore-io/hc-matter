@@ -53,7 +53,7 @@ export interface BridgePart {
 
 export const BRIDGE_KIND_NAMES: Record<BridgeKind, string> = {
   on_off_light: "light", dimmable_light: "dimmable light", color_temperature_light: "white light",
-  extended_color_light: "colour light", plug: "switch", door_lock: "lock", window_covering: "blind or cover",
+  extended_color_light: "color light", plug: "switch", door_lock: "lock", window_covering: "blind or cover",
   contact_sensor: "contact sensor", occupancy_sensor: "occupancy sensor", temperature_sensor: "temperature sensor",
   humidity_sensor: "humidity sensor", water_leak: "leak sensor", light_sensor: "light sensor",
   thermostat: "thermostat", fan: "fan",
@@ -275,8 +275,10 @@ export function clusterState(part: BridgePart, a: Record<string, unknown>): Reco
       }
       break;
     case "door_lock": {
+      // Not known is said as that: left as it was, the other app would go on
+      // showing "locked" for a lock homeCore no longer knows to be.
       const locked = bool(a.locked);
-      if (locked !== null) out.doorLock = { lockState: locked ? 1 : 2 };
+      out.doorLock = { lockState: locked === null ? null : locked ? 1 : 2 };
       break;
     }
     case "window_covering": {

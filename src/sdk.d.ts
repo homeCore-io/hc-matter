@@ -82,7 +82,7 @@ declare module "homecore-plugin-sdk" {
     publishStatePartialForCommand(deviceId: string, patch: object, commandPayload: object, fallbackSource?: string): void;
     publishAvailability(deviceId: string, available: boolean): void;
     /** `{ok, code?, message?}` on the device's `cmd/result`, once per command. */
-    publishCommandResult(deviceId: string, ok: boolean, opts?: { code?: string; message?: string }): void;
+    publishCommandResult(deviceId: string, ok: boolean, opts?: { code?: string; message?: string; command?: unknown }): void;
     publishPluginStatus(status: "active" | "degraded" | "offline"): void;
     setAlerts(deviceId: string, alerts: PluginAlert[]): void;
     forwardLog(level: string, message: string, fields?: object | null): void;

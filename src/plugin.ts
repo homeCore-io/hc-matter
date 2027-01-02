@@ -25,6 +25,10 @@ const CAUSE_WINDOW_MS = 5_000;
 const PAIR_TIMEOUT_MS = 5 * 60_000;
 /** The link down this long before the "restarting" notice shows. */
 const RESTART_NOTICE_AFTER_MS = 15_000;
+/** And this long before its devices show as unavailable: no command can reach them. */
+const UNREACHABLE_AFTER_MS = 60_000;
+/** A command that had to wait longer than this for the one before it is not carried out any more. */
+const TURN_MS = 10_000;
 const LEVEL_RANK: Record<string, number> = { trace: 0, debug: 1, info: 2, warn: 3, error: 4 };
 
 
@@ -43,7 +47,11 @@ export class MatterPlugin extends PluginBase {
   private serverProblem: PluginNotice | null = null;
   /** When the link to matter-server went down, while it is. */
   private linkDownSince: number | null = null;
-  private downTimer: NodeJS.Timeout | null = null;
+  /** How long it is down, by the timers, not the clock, which may be set meanwhile. */
+  private down: "no" | "a while" | "long" = "no";
+  private downTimers: NodeJS.Timeout[] = [];
+  /** The command each device is on, which its next one waits for. */
+  private readonly turns = new Map<string, Promise<void>>();
   /** Nodes are known only once the link has listed them; until then reconcile nothing. */
   private synced = false;
   /** Firmware found for a node, by node id, and the device its alert is on. */
@@ -161,6 +169,7 @@ export class MatterPlugin extends PluginBase {
 
   async onStop(): Promise<void> {
     this.firmware.stop();
+    this.downTimers.forEach(clearTimeout);
     this.link.close();
     // Together: the SDK gives this a second in all.
     await Promise.all([
@@ -173,13 +182,21 @@ export class MatterPlugin extends PluginBase {
 
   private onNodes(nodes: NodeData[]): void {
     this.linkDownSince = null;
+    this.down = "no";
+    this.downTimers.forEach(clearTimeout);
     this.nodes.clear();
     for (const n of nodes) this.nodes.set(nodeIdOf(n), n);
     const live = new Set<string>();
     for (const n of nodes) for (const d of this.syncNode(n)) live.add(d);
-    // Devices no node has any more (removed while we were down) go.
-    for (const id of [...this.devices.keys()]) if (!live.has(id)) this.forget(id);
-    if (this.mqttUp) this.reconcileDevices(live);
+    // Devices no node has any more (removed while we were down) go. Not while
+    // a node is listed without what it has: which devices are its own can't be
+    // told then, and they would lose their rooms and automations.
+    const unread = nodes.filter((n) => !isRead(n)).map(nodeIdOf);
+    if (unread.length) this.log("warn", `matter-server lists Matter node(s) ${unread.join(", ")} without what they have, so no device is removed from homeCore now; they are read again when they answer`);
+    else {
+      for (const id of [...this.devices.keys()]) if (!live.has(id)) this.forget(id);
+      if (this.mqttUp) this.reconcileDevices(live);
+    }
     this.synced = true;
     if (this.config.matter.firmwareUpdates) this.firmware.start();
     this.refreshFirmwareAlerts();
@@ -190,11 +207,17 @@ export class MatterPlugin extends PluginBase {
   /** Register what a node has now; returns its device ids. */
   private syncNode(node: NodeData): string[] {
     const nodeId = nodeIdOf(node);
+    // Listed without what it has: its devices are as they were.
+    if (!isRead(node)) return [...this.devices.values()].filter((d) => d.nodeId === nodeId).map((d) => d.id);
     const fresh = devicesOf(node, this.idFor);
     const ids = new Set(fresh.map((d) => d.id));
     for (const [id, d] of this.devices) if (d.nodeId === nodeId && !ids.has(id)) this.forget(id);
     for (const d of fresh) {
       const before = this.devices.get(d.id);
+      // Paired again after a reset, a device is two nodes here until the old
+      // one is removed: the same homeCore device, on the node that answers.
+      const other = before && before.nodeId !== nodeId ? this.nodes.get(before.nodeId) : undefined;
+      if (other && !isBetter(node, other)) continue;
       this.devices.set(d.id, d);
       const changed = !before || before.name !== d.name || before.kind !== d.kind || JSON.stringify(before.schema) !== JSON.stringify(d.schema);
       if (changed) {
@@ -225,20 +248,19 @@ export class MatterPlugin extends PluginBase {
     const state = stateOf(node, d);
     const last = this.published.get(d.id);
     const cause = this.causes.get(d.id);
-    const caused = cause && cause.until > Date.now() ? cause.payload : null;
+    const recent = cause && cause.until > Date.now() ? cause.payload : null;
     if (!last) {
-      if (caused) this.publishStateForCommand(d.id, state, caused, this.pluginId);
-      else this.publishState(d.id, state);
+      this.publishState(d.id, state);
     } else {
       const patch: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(state)) if (JSON.stringify(v) !== JSON.stringify(last[k])) patch[k] = v;
       if (Object.keys(patch).length > 0) {
-        if (caused) this.publishStatePartialForCommand(d.id, patch, caused, this.pluginId);
+        if (recent && isResult(d, recent, patch)) this.publishStatePartialForCommand(d.id, patch, recent, this.pluginId);
         else this.publishStatePartial(d.id, patch);
       }
     }
     this.published.set(d.id, state);
-    const up = availableOf(node, d);
+    const up = this.down !== "long" && availableOf(node, d);
     if (this.availability.get(d.id) !== up) {
       this.publishAvailability(d.id, up);
       this.availability.set(d.id, up);
@@ -259,6 +281,8 @@ export class MatterPlugin extends PluginBase {
       this.nodes.delete(nodeId);
       this.updates.delete(nodeId);
       this.refreshFirmwareAlert(nodeId);
+      // One it was paired as before, or since, may have the same devices.
+      for (const other of this.nodes.values()) this.syncNode(other);
       for (const [id, d] of [...this.devices]) if (d.nodeId === nodeId) this.forget(id);
       this.log("info", `Matter node ${nodeId} was removed`);
       this.refreshNotices();
@@ -286,16 +310,31 @@ export class MatterPlugin extends PluginBase {
   }
 
   private onLinkDown(): void {
-    // Not "offline": the devices are as they were; the controller is
+    // Not "offline" at once: the devices are as they were; the controller is
     // restarting. Said only if it stays down a while: a restart that is over
-    // in seconds is not worth a notice that comes and goes.
-    this.linkDownSince ??= Date.now();
-    if (this.downTimer) clearTimeout(this.downTimer);
-    this.downTimer = setTimeout(() => {
-      this.downTimer = null;
-      this.refreshNotices();
-    }, RESTART_NOTICE_AFTER_MS);
-    this.downTimer.unref?.();
+    // in seconds is not worth a notice that comes and goes. When it does not
+    // come back, the devices can't be controlled and nothing is heard of them.
+    if (this.linkDownSince !== null) return;
+    this.linkDownSince = Date.now();
+    const after = (ms: number, f: () => void) => {
+      const t = setTimeout(f, ms);
+      t.unref?.();
+      return t;
+    };
+    this.downTimers = [
+      after(RESTART_NOTICE_AFTER_MS, () => {
+        this.down = "a while";
+        this.refreshNotices();
+      }),
+      after(UNREACHABLE_AFTER_MS, () => {
+        this.down = "long";
+        this.log("warn", "the Matter server has been gone for a minute, so its devices show as unavailable until it is back");
+        for (const d of this.devices.values()) {
+          const node = this.nodes.get(d.nodeId);
+          if (node) this.publishChanges(d, node);
+        }
+      }),
+    ];
   }
 
   // ── Notices ────────────────────────────────────────────────────────────────
@@ -303,8 +342,8 @@ export class MatterPlugin extends PluginBase {
   private refreshNotices(): void {
     const notices: PluginNotice[] = [];
     if (this.serverProblem) notices.push(this.serverProblem);
-    else if (!this.link.connected && this.synced && this.linkDownSince !== null && Date.now() - this.linkDownSince >= RESTART_NOTICE_AFTER_MS) {
-      notices.push(PluginNotice.warning("matter_server_restarting", "The Matter server is restarting; device state may be a little behind."));
+    else if (!this.link.connected && this.synced && this.down !== "no") {
+      notices.push(PluginNotice.warning("matter_server_restarting", "The Matter server is not answering: it is restarting, or stuck. Matter devices can't be reached until it is back."));
     }
     if (this.synced && this.nodes.size === 0) {
       notices.push(PluginNotice.info("no_devices", "No Matter devices are paired yet.", {
@@ -340,8 +379,24 @@ export class MatterPlugin extends PluginBase {
   // ── Commands ───────────────────────────────────────────────────────────────
 
   onCommand(deviceId: string, payload: Record<string, unknown>): Promise<void> {
+    // One at a time per device: one command can be several requests (a color,
+    // then a level), and an "off" sent between them would leave the light on.
+    const asked = performance.now();
+    const turn = () => {
+      if (performance.now() - asked <= TURN_MS) return this.command(deviceId, payload);
+      this.log("warn", `${deviceId}: a command waited over ${TURN_MS / 1000} s for the one before it, which the device has not answered; not carried out`);
+      this.publishCommandResult(deviceId, false, { code: "unavailable", message: "The device is not answering the command before this one, so this one was not sent.", command: payload });
+      return Promise.resolve();
+    };
+    const before = this.turns.get(deviceId);
+    const mine = before ? before.then(turn, turn) : turn();
+    this.turns.set(deviceId, mine);
+    const done = () => {
+      if (this.turns.get(deviceId) === mine) this.turns.delete(deviceId);
+    };
+    mine.then(done, done);
     // Returned: the SDK counts a command whose handling fails as dropped.
-    return this.command(deviceId, payload);
+    return mine;
   }
 
   private async command(deviceId: string, payload: Record<string, unknown>): Promise<void> {
@@ -349,22 +404,24 @@ export class MatterPlugin extends PluginBase {
       this.log("warn", `${deviceId}: a command must be an object, not ${JSON.stringify(payload)}`);
       return this.publishCommandResult(deviceId, false, { code: "invalid", message: "A command is an object: {\"on\": true} or {\"action\": …}." });
     }
+    // Names the command answered: homeCore settles that one, not the oldest it waits for.
+    const answer = (ok: boolean, opts: { code?: string; message?: string } = {}) => this.publishCommandResult(deviceId, ok, { ...opts, command: payload });
     const d = this.devices.get(deviceId);
     const node = d && this.nodes.get(d.nodeId);
     const client = this.link.client;
     if (!d || !node) {
       this.log("warn", `command for ${deviceId}, which is not a Matter device here`);
-      return this.publishCommandResult(deviceId, false, { code: "unavailable", message: "This Matter device is not known to the plugin (yet); try again in a moment." });
+      return answer(false, { code: "unavailable", message: "This Matter device is not known to the plugin (yet); try again in a moment." });
     }
     const plan = commandFor(node, d, payload);
     if (plan.ignored.length) this.log("warn", `${deviceId}: ignoring ${plan.ignored.join(", ")}, which it has nothing to do with`);
     if (plan.error) {
       this.log("warn", `${deviceId}: ${plan.error}`);
-      return this.publishCommandResult(deviceId, false, { code: "invalid", message: plan.error });
+      return answer(false, { code: "invalid", message: plan.error });
     }
     if (!client) {
       this.log("warn", `${deviceId}: the Matter server is not connected; command dropped`);
-      return this.publishCommandResult(deviceId, false, { code: "unavailable", message: "The Matter server is not running; try again in a moment." });
+      return answer(false, { code: "unavailable", message: "The Matter server is not running; try again in a moment." });
     }
     this.causes.set(deviceId, { payload, until: Date.now() + CAUSE_WINDOW_MS });
     try {
@@ -376,12 +433,12 @@ export class MatterPlugin extends PluginBase {
       this.causes.delete(deviceId);
       this.published.delete(deviceId);
       this.publishChanges(d, node);
-      return this.publishCommandResult(deviceId, false, { code: "refused", message: `${d.name} did not take it: ${(e as Error).message}` });
+      return answer(false, { code: "refused", message: `${d.name} did not take it: ${(e as Error).message}` });
     }
     // The device took it. Say so: an action such as identify changes no state
     // that would confirm it. And what of it was left out, rather than an ok
     // that reads as all of it.
-    this.publishCommandResult(deviceId, true, plan.ignored.length ? { message: `Ignored ${plan.ignored.join(", ")}: ${d.name} has nothing to do with it.` } : undefined);
+    answer(true, plan.ignored.length ? { message: `Ignored ${plan.ignored.join(", ")}: ${d.name} has nothing to do with it.` } : {});
   }
 
   private async send(client: NonNullable<MatterLink["client"]>, nodeId: number | bigint, op: MatterOp): Promise<void> {
@@ -402,7 +459,7 @@ export class MatterPlugin extends PluginBase {
     if (action === "backup" && ctx) return this.backup(ctx, caller);
     if (action === "restore_backup") return this.restore(String(params.file_path ?? ""), caller);
     if (action === "remove_node") return this.removeNode(String(params.node_id ?? ""), caller);
-    if (action === "nodes") return { nodes: [...this.nodes.values()].map((n) => summarize(n, this.idFor)) };
+    if (action === "nodes") return { reading: !this.synced, nodes: [...this.nodes.values()].map((n) => summarize(n, this.idFor)) };
     const bridged = await this.bridge.action(action, params, caller?.username ?? "someone");
     if (bridged !== undefined) return bridged;
     if (action === "server_status") return this.serverStatus();
@@ -678,7 +735,27 @@ export class MatterPlugin extends PluginBase {
   }
 }
 
+/** Whether matter-server gave what the node has: every node has its own descriptor, on endpoint 0. */
+const isRead = (node: NodeData): boolean => Object.keys(node.attributes ?? {}).some((k) => k.startsWith(`0/${Cluster.Descriptor}/`));
 
+/** Of two nodes that are the same device, whether `a` is the one to use: the one that answers, else the one paired last. */
+function isBetter(a: NodeData, b: NodeData): boolean {
+  if (a.available !== b.available) return a.available;
+  return BigInt(a.node_id) > BigInt(b.node_id);
+}
+
+/**
+ * Whether a change is what a command asked for. homeCore takes a state
+ * published as a command's own for proof that it worked, and a lock's battery
+ * moving while it turns is not that.
+ */
+export function isResult(d: Device, command: Record<string, unknown>, patch: Record<string, unknown>): boolean {
+  const asked = commandFields(command);
+  for (const [k, v] of Object.entries(asked)) {
+    if (k in patch && (typeof v === "boolean" || typeof v === "string") && patch[k] !== v) return false;
+  }
+  return Object.keys(patch).some((k) => d.schema.attributes[k]?.writable);
+}
 
 /** What went wrong pairing, in words a person can act on. */
 export function pairingError(e: Error & { reason?: string; errorCode?: number }): string {

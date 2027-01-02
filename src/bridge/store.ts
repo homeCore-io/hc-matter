@@ -57,6 +57,7 @@ export class BridgeStore {
         if (typeof c.passcode === "number" && typeof c.discriminator === "number") {
           return { enabled: !!c.enabled, devices: c.devices ?? {}, passcode: c.passcode, discriminator: c.discriminator };
         }
+        throw new Error("it holds no pairing code");
       } catch (e) {
         // A damaged file must not stop the plugin: keep it for a look, start afresh.
         const kept = `${this.path}.corrupt-${Date.now()}`;

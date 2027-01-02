@@ -23,12 +23,15 @@ function harness(client: Record<string, unknown> | null = {}, matter = "") {
   const config = parseConfig(`[matter]\n${firmware}${matter}`, join(dir, "config.toml"));
   const plugin = new MatterPlugin(config, "0.0.0-test") as any;
   const published: Published[] = [];
+  const answered: unknown[] = [];
   const record = (kind: string) => (id: string, body?: unknown, ...rest: unknown[]) => published.push({ kind, id, body: rest.length ? [body, ...rest] : body });
   for (const m of ["publishState", "publishStatePartial", "publishStateForCommand", "publishStatePartialForCommand", "publishAvailability",
     "registerDeviceFull", "registerDeviceSchema", "unregisterDevice", "setAlerts", "reconcileDevices"]) {
     plugin[m] = record(m);
   }
-  plugin.publishCommandResult = (id: string, ok: boolean, opts?: unknown) => {
+  // The command it names is checked where that matters; here only what is said.
+  plugin.publishCommandResult = (id: string, ok: boolean, { command, ...opts }: any = {}) => {
+    answered.push(command);
     published.push({ kind: "cmd/result", id, body: { ok, ...(opts as object) } });
   };
   plugin.forwardLog = () => {};
@@ -40,7 +43,7 @@ function harness(client: Record<string, unknown> | null = {}, matter = "") {
   plugin.onNodes([fixture()]);
   const id = (name: string) => [...plugin.devices.values()].find((d: any) => d.name === name).id as string;
   const results = () => published.filter((p) => p.kind === "cmd/result");
-  return { plugin, published, id, results, dir, config };
+  return { plugin, published, answered, id, results, dir, config };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -219,5 +222,111 @@ describe("a command with keys the device has nothing to do with", () => {
     await h.plugin.command(h.id("Kettle Plug"), { on: true, color_temp: 2700 });
     expect(deviceCommand).toHaveBeenCalledOnce();
     expect(h.results()).toEqual([{ kind: "cmd/result", id: h.id("Kettle Plug"), body: { ok: true, message: expect.stringMatching(/Ignored color_temp/) } }]);
+  });
+});
+
+describe("what a command is answered with", () => {
+  const lockNode = (attributes: Record<string, unknown> = {}): NodeData => ({
+    node_id: 7, available: true, is_bridge: false,
+    attributes: { "0/29/1": [29, 40], "0/40/18": "lock-uid", "1/29/0": [{ "0": 0x000a, "1": 1 }], "1/29/1": [29, 257, 47], "1/29/3": [],
+      "1/257/0": 2, "1/257/65532": 0, "1/47/65532": 2, "1/47/12": 160, ...attributes },
+  });
+  const withLock = (client: Record<string, unknown>) => {
+    const h = harness(client);
+    h.plugin.onNodes([lockNode()]);
+    h.published.length = 0;
+    return { h, door: [...h.plugin.devices.keys()][0] as string };
+  };
+
+  it("names the command, and does not take the battery moving for the lock turning", async () => {
+    let took = () => {};
+    const { h, door } = withLock({ deviceCommand: () => new Promise<void>((r) => { took = r; }) });
+    const command = { locked: true, _hc: { command_id: "c1" } };
+    const done = h.plugin.onCommand(door, command);
+    h.plugin.onNodeChanged({ nodeId: 7, reason: "attribute_updated", attributeKey: "1/47/12" }, lockNode({ "1/47/12": 150 }));
+    expect(h.published.map((p) => p.kind)).toEqual(["publishStatePartial"]);
+    h.plugin.onNodeChanged({ nodeId: 7, reason: "attribute_updated", attributeKey: "1/257/0" }, lockNode({ "1/47/12": 150, "1/257/0": 1 }));
+    expect(h.published.at(-1)).toMatchObject({ kind: "publishStatePartialForCommand", body: [{ locked: true }, command, expect.anything()] });
+    took();
+    await done;
+    expect(h.answered).toEqual([command]);
+  });
+
+  it("carries out a device's commands one after the other", async () => {
+    const order: string[] = [];
+    const h = harness({ deviceCommand: async (_n: unknown, _e: unknown, _c: unknown, name: string) => { order.push(name); await settle(); } });
+    const lamp = h.id("Desk Lamp");
+    await Promise.all([h.plugin.onCommand(lamp, { color_temp: 2700, brightness_pct: 50 }), h.plugin.onCommand(lamp, { on: false })]);
+    expect(order).toEqual(["moveToColorTemperature", "moveToLevelWithOnOff", "off"]);
+  });
+
+  it("does not unlock a door minutes late", async () => {
+    vi.useFakeTimers();
+    try {
+      const sent: string[] = [];
+      let fail = (_e: Error) => {};
+      const { h, door } = withLock({ deviceCommand: (_n: unknown, _e: unknown, _c: unknown, name: string) => { sent.push(name); return new Promise((_r, reject) => { fail = reject; }); } });
+      const first = h.plugin.onCommand(door, { locked: true });
+      const second = h.plugin.onCommand(door, { locked: false });
+      await vi.advanceTimersByTimeAsync(30_000);
+      fail(new Error("timed out"));
+      await Promise.all([first, second]);
+      expect(sent).toEqual(["lockDoor"]);
+      expect(h.results().map((r) => (r.body as { ok: boolean }).ok)).toEqual([false, false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("nodes that are gone, half read, or there twice", () => {
+  const first = (h: ReturnType<typeof harness>) => [...h.plugin.devices.values()] as { id: string; nodeId: string }[];
+
+  it("keeps the devices of a node listed without what it has", () => {
+    const h = harness({});
+    h.published.length = 0;
+    const bare = { ...fixture(), available: false, attributes: {} };
+    h.plugin.onNodes([bare]);
+    h.plugin.onNodeChanged({ nodeId: bare.node_id, reason: "node_updated" }, bare);
+    expect(h.published.filter((p) => p.kind === "unregisterDevice" || p.kind === "reconcileDevices")).toEqual([]);
+  });
+
+  it("uses the node that answers when a device was reset and paired again", () => {
+    const h = harness({});
+    const old = { ...fixture(), available: false };
+    const again = { ...fixture(), node_id: Number(old.node_id) + 1 };
+    h.plugin.onNodes([old, again]);
+    expect(new Set(first(h).map((d) => d.nodeId))).toEqual(new Set([String(again.node_id)]));
+    // The dead one says something (matter-server gave up on it again): no change.
+    h.plugin.onNodeChanged({ nodeId: old.node_id, reason: "node_updated" }, old);
+    expect(new Set(first(h).map((d) => d.nodeId))).toEqual(new Set([String(again.node_id)]));
+    // The dead one is removed: the devices stay.
+    h.published.length = 0;
+    h.plugin.onNodeChanged({ nodeId: old.node_id, reason: "node_removed" }, null);
+    expect(h.published.filter((p) => p.kind === "unregisterDevice")).toEqual([]);
+    expect(first(h).length).toBeGreaterThan(0);
+  });
+});
+
+describe("a Matter server that does not come back", () => {
+  it("its devices show as unavailable after a minute, and again as available when it is back", () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness({});
+      const lamp = h.id("Desk Lamp");
+      const said = () => h.published.filter((p) => p.kind === "publishAvailability" && p.id === lamp).map((p) => p.body);
+      h.published.length = 0;
+      h.plugin.link.client = null;
+      h.plugin.onLinkDown();
+      vi.setSystemTime(Date.now() - 3_600_000);
+      vi.advanceTimersByTime(59_000);
+      expect(said()).toEqual([]);
+      vi.advanceTimersByTime(2_000);
+      expect(said()).toEqual([false]);
+      h.plugin.onNodes([fixture()]);
+      expect(said()).toEqual([false, true]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

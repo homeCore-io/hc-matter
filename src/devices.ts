@@ -267,13 +267,13 @@ const power: Trait = {
         const minM = num(v.get(Cluster.ColorControl, Attr.ColorControl.ColorTempPhysicalMinMireds));
         const maxM = num(v.get(Cluster.ColorControl, Attr.ColorControl.ColorTempPhysicalMaxMireds));
         attributes.color_temp = {
-          kind: "color_temp", writable: true, unit: "K", display_name: "Colour temperature",
+          kind: "color_temp", writable: true, unit: "K", display_name: "Color temperature",
           ...(maxM ? { min: Math.round(1_000_000 / maxM) } : {}),
           ...(minM ? { max: Math.round(1_000_000 / minM) } : {}),
         };
       }
       if (f & (Feature.ColorControl.Xy | Feature.ColorControl.HueSaturation)) {
-        attributes.color_xy = { kind: "color_xy", writable: true, display_name: "Colour" };
+        attributes.color_xy = { kind: "color_xy", writable: true, display_name: "Color" };
       }
     }
     return { attributes, actions: [{ id: "toggle", label: "Toggle", sentence: "toggle {device}" }] };
