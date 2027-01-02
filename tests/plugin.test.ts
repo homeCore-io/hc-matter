@@ -1,7 +1,7 @@
 // The plugin around the mapping: commands and what it says about them, with
 // matter-server and the broker faked. Nothing here starts a process or opens a
 // socket.
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -288,7 +288,9 @@ describe("nodes that are gone, half read, or there twice", () => {
     const bare = { ...fixture(), available: false, attributes: {} };
     h.plugin.onNodes([bare]);
     h.plugin.onNodeChanged({ nodeId: bare.node_id, reason: "node_updated" }, bare);
-    expect(h.published.filter((p) => p.kind === "unregisterDevice" || p.kind === "reconcileDevices")).toEqual([]);
+    expect(h.published.filter((p) => p.kind === "unregisterDevice")).toEqual([]);
+    for (const p of h.published.filter((x) => x.kind === "reconcileDevices")) expect((p.id as unknown as Set<string>).size).toBe(h.plugin.devices.size);
+    expect(h.plugin.devices.size).toBeGreaterThan(0);
   });
 
   it("uses the node that answers when a device was reset and paired again", () => {
@@ -305,6 +307,67 @@ describe("nodes that are gone, half read, or there twice", () => {
     h.plugin.onNodeChanged({ nodeId: old.node_id, reason: "node_removed" }, null);
     expect(h.published.filter((p) => p.kind === "unregisterDevice")).toEqual([]);
     expect(first(h).length).toBeGreaterThan(0);
+  });
+});
+
+describe("one node that is never read", () => {
+  const other = (): NodeData => ({ node_id: 77, available: true, is_bridge: false, attributes: { "0/29/1": [29, 40], "0/40/18": "plug-uid", "1/29/0": [{ "0": 0x010a, "1": 1 }], "1/29/1": [29, 6], "1/29/3": [], "1/6/0": true } });
+  const bare = (id: number): NodeData => ({ node_id: id, available: false, is_bridge: false, attributes: {} });
+  const kept = (h: ReturnType<typeof harness>) => h.published.filter((p) => p.kind === "reconcileDevices").map((p) => [...(p.id as unknown as Set<string>)]).at(-1);
+  /** The plugin started again on the same folder, with these nodes listed. */
+  const restart = (h: ReturnType<typeof harness>, nodes: NodeData[]) => {
+    const p = new MatterPlugin(h.config, "0.0.0-test") as any;
+    const lives: Set<string>[] = [];
+    for (const m of ["publishState", "publishStatePartial", "publishAvailability", "registerDeviceFull", "registerDeviceSchema", "unregisterDevice", "setAlerts", "forwardLog", "publishPluginStatus", "enableManagement"]) p[m] = () => {};
+    p.reconcileDevices = (live: Set<string>) => lives.push(live);
+    const notices: string[] = [];
+    p.notices = { set: (l: { code: string }[]) => notices.splice(0, notices.length, ...l.map((n) => n.code)) };
+    p.onNodes(nodes);
+    p.onConnect();
+    return { p, last: () => lives.at(-1) && [...lives.at(-1)!].sort(), notices };
+  };
+
+  it("holds back its own devices, and not the removal of another node's", () => {
+    const h = harness({});
+    h.plugin.onNodes([fixture(), other()]);
+    const all = [...h.plugin.devices.values()] as { id: string; nodeId: string }[];
+    const its = all.filter((d) => d.nodeId !== "77").map((d) => d.id).sort();
+    expect(kept(h)).toHaveLength(all.length);
+    // While the plugin was down node 77 was removed, and the other is not read since.
+    const r = restart(h, [bare(Number(fixture().node_id))]);
+    expect(r.last()).toEqual(its);
+    // And it still knows at the start after that.
+    expect(restart(h, [bare(Number(fixture().node_id))]).last()).toEqual(its);
+    // Read at last, without one: that one goes.
+    r.p.onNodeChanged({ nodeId: 77, reason: "node_added" }, other());
+    r.p.onNodeChanged({ nodeId: fixture().node_id, reason: "node_removed" }, null);
+    expect(r.last()).toEqual(all.filter((d) => d.nodeId === "77").map((d) => d.id));
+  });
+
+  it("that is new may be a device paired again: what has lost its node waits for it", () => {
+    const h = harness({});
+    h.plugin.onNodes([fixture(), other()]);
+    const plug = ([...h.plugin.devices.values()] as { id: string; nodeId: string }[]).find((d) => d.nodeId === "77")!.id;
+    expect(restart(h, [fixture(), bare(78)]).last()).toContain(plug);
+    expect(restart(h, [fixture()]).last()).not.toContain(plug);
+  });
+
+  it("removes nothing when it is not known whose the devices are, and says so after an hour", () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness({});
+      rmSync(join(h.dir, "data", "device-nodes.json"));
+      const r = restart(h, [bare(5), other()]);
+      expect(r.last()).toBeUndefined();
+      expect(r.notices).not.toContain("nodes_unread");
+      vi.advanceTimersByTime(61 * 60_000);
+      expect(r.notices).toContain("nodes_unread");
+      r.p.onNodeChanged({ nodeId: 5, reason: "node_removed" }, null);
+      expect(r.last()).toHaveLength(1);
+      expect(r.notices).not.toContain("nodes_unread");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

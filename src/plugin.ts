@@ -6,7 +6,7 @@
 
 import { Capabilities, PluginBase, PluginNotice, commandFields, type Caller, type StreamContext } from "homecore-plugin-sdk";
 import type { NodesChangedDetail } from "@matter-server/ws-client";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Config } from "./config.js";
@@ -18,6 +18,7 @@ import { FIRMWARE_ALERT, FirmwareWatch, firmwareAlert, type FoundUpdate } from "
 import { BRIDGE_ACTIONS, BRIDGE_SCOPES, BridgeService } from "./bridge/service.js";
 import { CONFIG_DESCRIPTOR, CONFIG_SCHEMA } from "./settings.js";
 import { apply, collect, lastBackup, pack, pieces, recordBackup, sha256, unpack } from "./backup.js";
+import { Owners } from "./owners.js";
 import { MatterServerProcess, type Log, type LogLevel } from "./server.js";
 
 /** State that follows a command within this long is reported as its result. */
@@ -33,6 +34,8 @@ const STUCK_AFTER_MS = 5 * 60_000;
 const STUCK_AGAIN_MS = 60 * 60_000;
 /** How long the notice says that it had to be killed. */
 const KILLED_NOTICE_MS = 24 * 60 * 60_000;
+/** A node listed for this long without what it has gets a notice. */
+const UNREAD_NOTICE_MS = 60 * 60_000;
 /** A command that had to wait longer than this for the one before it is not carried out any more. */
 const TURN_MS = 10_000;
 const LEVEL_RANK: Record<string, number> = { trace: 0, debug: 1, info: 2, warn: 3, error: 4 };
@@ -61,6 +64,10 @@ export class MatterPlugin extends PluginBase {
   private killedAt: Date | null = null;
   /** The command each device is on, which its next one waits for. */
   private readonly turns = new Map<string, Promise<void>>();
+  /** Which node each device is from, and since when a node is listed unread (performance.now()). */
+  private readonly owners: Owners;
+  private readonly unreadSince = new Map<string, number>();
+  private unreadTimer: NodeJS.Timeout | undefined;
   /** Nodes are known only once the link has listed them; until then reconcile nothing. */
   private synced = false;
   /** Firmware found for a node, by node id, and the device its alert is on. */
@@ -79,6 +86,7 @@ export class MatterPlugin extends PluginBase {
       password: config.homecore.password,
     });
     const log: Log = (level, message) => this.log(level, message);
+    this.owners = new Owners(this.ownersFile, log);
     this.bridge = new BridgeService(dirname(config.matter.storageDir), config.homecore.pluginId, log, () => this.refreshNotices(),
       config.matter.bridgePort);
     this.server = new MatterServerProcess(config.matter, log, {
@@ -168,7 +176,7 @@ export class MatterPlugin extends PluginBase {
     // The node list may have arrived before the broker connection: what
     // onNodes skipped without MQTT happens now.
     if (this.synced) {
-      this.reconcileDevices(new Set(this.devices.keys()));
+      this.reconcileNodes();
       this.refreshFirmwareAlerts();
     }
     this.refreshNotices();
@@ -181,6 +189,7 @@ export class MatterPlugin extends PluginBase {
   async onStop(): Promise<void> {
     this.firmware.stop();
     this.downTimers.forEach(clearTimeout);
+    clearTimeout(this.unreadTimer);
     this.link.close();
     // Together: the SDK gives this a second in all.
     await Promise.all([
@@ -197,29 +206,50 @@ export class MatterPlugin extends PluginBase {
     this.downTimers.forEach(clearTimeout);
     this.nodes.clear();
     for (const n of nodes) this.nodes.set(nodeIdOf(n), n);
-    const live = new Set<string>();
-    for (const n of nodes) for (const d of this.syncNode(n)) live.add(d);
-    // Devices no node has any more (removed while we were down) go. Not while
-    // a node is listed without what it has: which devices are its own can't be
-    // told then, and they would lose their rooms and automations.
-    const unread = nodes.filter((n) => !isRead(n)).map(nodeIdOf);
-    if (unread.length) this.log("warn", `matter-server lists Matter node(s) ${unread.join(", ")} without what they have, so no device is removed from homeCore now; they are read again when they answer`);
-    else {
-      for (const id of [...this.devices.keys()]) if (!live.has(id)) this.forget(id);
-      if (this.mqttUp) this.reconcileDevices(live);
-    }
+    for (const n of nodes) this.syncNode(n);
+    this.reconcileNodes();
     this.synced = true;
     if (this.config.matter.firmwareUpdates) this.firmware.start();
     this.refreshFirmwareAlerts();
-    this.log("info", `matter-server reports ${nodes.length} Matter node(s), giving ${live.size} homeCore device(s)`);
+    this.log("info", `matter-server reports ${nodes.length} Matter node(s), giving ${this.devices.size} homeCore device(s)`);
     this.refreshNotices();
   }
 
-  /** Register what a node has now; returns its device ids. */
-  private syncNode(node: NodeData): string[] {
+  /**
+   * Remove the devices no node has any more (a node removed while the plugin
+   * was down). A node listed without what it has can't say which are its own:
+   * those, as they were known before, are kept until it is read.
+   */
+  private reconcileNodes(): void {
+    const unread = [...this.nodes].filter(([, n]) => !isRead(n)).map(([id]) => id);
+    for (const id of this.unreadSince.keys()) if (!unread.includes(id)) this.unreadSince.delete(id);
+    for (const id of unread) {
+      if (this.unreadSince.has(id)) continue;
+      this.unreadSince.set(id, performance.now());
+      this.log("warn", `matter-server lists Matter node ${id} without what it has, so its devices can't be told; those known to be its own are kept in homeCore until it is read`);
+    }
+    clearTimeout(this.unreadTimer);
+    if (unread.length) {
+      this.unreadTimer = setTimeout(() => this.refreshNotices(), UNREAD_NOTICE_MS + 1000);
+      this.unreadTimer.unref?.();
+    }
+    const held = this.owners.held(unread, new Set(this.nodes.keys()));
+    // Nothing known from before: any device may be that node's.
+    if (held === "all") return;
+    for (const [id, d] of [...this.devices]) if (!this.nodes.has(d.nodeId) && !held.has(id)) this.forget(id);
+    this.owners.keep([...this.devices].map(([id, d]) => [id, d.nodeId]), held);
+    if (this.mqttUp) this.reconcileDevices(new Set([...this.devices.keys(), ...held]));
+  }
+
+  private get ownersFile(): string {
+    return join(this.dataDir, "device-nodes.json");
+  }
+
+  /** Register what a node has now. */
+  private syncNode(node: NodeData): void {
     const nodeId = nodeIdOf(node);
     // Listed without what it has: its devices are as they were.
-    if (!isRead(node)) return [...this.devices.values()].filter((d) => d.nodeId === nodeId).map((d) => d.id);
+    if (!isRead(node)) return;
     const fresh = devicesOf(node, this.idFor);
     const ids = new Set(fresh.map((d) => d.id));
     for (const [id, d] of this.devices) if (d.nodeId === nodeId && !ids.has(id)) this.forget(id);
@@ -237,7 +267,6 @@ export class MatterPlugin extends PluginBase {
       }
       this.announce(d, changed);
     }
-    return [...ids];
   }
 
   /** Register (when new or changed) and publish state and availability. */
@@ -296,6 +325,7 @@ export class MatterPlugin extends PluginBase {
       for (const other of this.nodes.values()) this.syncNode(other);
       for (const [id, d] of [...this.devices]) if (d.nodeId === nodeId) this.forget(id);
       this.log("info", `Matter node ${nodeId} was removed`);
+      this.reconcileNodes();
       this.refreshNotices();
       return;
     }
@@ -316,6 +346,7 @@ export class MatterPlugin extends PluginBase {
     }
     // node_added, node_updated (an interview, availability): its whole shape.
     this.syncNode(node);
+    this.reconcileNodes();
     this.refreshFirmwareAlert(nodeId);
     this.refreshNotices();
   }
@@ -384,6 +415,12 @@ export class MatterPlugin extends PluginBase {
     if (this.killedAt && Date.now() - this.killedAt.getTime() < KILLED_NOTICE_MS) {
       notices.push(PluginNotice.warning("matter_server_killed", "The Matter server was stuck and had to be ended by force. It was started again.", {
         remedy: "Check that all Matter devices are there. If one is missing, restore the last backup on the Matter page.",
+      }));
+    }
+    const unread = [...this.unreadSince].filter(([, since]) => performance.now() - since >= UNREAD_NOTICE_MS).map(([id]) => id);
+    if (unread.length) {
+      notices.push(PluginNotice.warning("nodes_unread", `The Matter server has not been able to read ${unread.length === 1 ? `Matter node ${unread[0]}` : `Matter nodes ${unread.join(", ")}`}, so its devices can't be used.`, {
+        remedy: "Check it has power and is on the network, then press Read again on the plugin's Devices tab. If you no longer have it, remove it there.",
       }));
     }
     if (this.synced && this.nodes.size === 0) {
@@ -698,6 +735,8 @@ export class MatterPlugin extends PluginBase {
       throw e;
     }
     this.log("warn", `Matter pairings restored from a backup of ${backup.created} by ${caller?.username ?? "someone"}; the previous ones are in ${aside}. Restarting.`);
+    // The nodes are the backup's now, and may have other numbers.
+    rmSync(this.ownersFile, { force: true });
     // Start afresh on what was restored: the runtime starts the plugin again.
     setTimeout(() => process.exit(0), 1500).unref();
     return { restored: backup.created, files: Object.keys(files).length, previous_kept_in: aside };
