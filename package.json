@@ -16,7 +16,7 @@
     "category": "Devices",
     "icon": "icon.png",
     "ui": "ui/dist",
-    "min_core": "0.3.29"
+    "min_core": "0.4.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && npm --prefix ui ci --ignore-scripts --no-audit --no-fund && npm --prefix ui run build",
