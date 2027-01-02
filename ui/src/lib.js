@@ -47,6 +47,12 @@ export function timeLeft(until, now = Date.now()) {
 	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+/** Whether what the Overview shows is still on its way: an answer, the Matter server, or the bridge and its view of homeCore. */
+export function waiting(status, bridge) {
+	if (!status?.connected || !bridge || bridge.enabled === undefined) return true;
+	return bridge.enabled && (!bridge.running || (bridge.has_access && !bridge.following_homecore));
+}
+
 /** A pairing run, folded from its stream events: what to show while it goes. */
 export function pairingView(events) {
 	const view = { running: true, percent: 0, message: '', devices: [], error: null, done: false };

@@ -11,7 +11,7 @@
 
 import './devices.js';
 import { STYLE, devicesHref, esc } from './common.js';
-import { devicesKey, filterCandidates, joinPieces, sha256Hex, formatManualCode, qrSvg, vendorName } from './lib.js';
+import { devicesKey, filterCandidates, joinPieces, sha256Hex, formatManualCode, qrSvg, vendorName, waiting } from './lib.js';
 
 class MatterPage extends HTMLElement {
 	#host;
@@ -19,6 +19,7 @@ class MatterPage extends HTMLElement {
 	#nodes = [];
 	#status = null;
 	#refreshing = null;
+	#again = null; // the next look while something is still starting
 	#bridge = null;
 	#candidates = [];
 	#bridgeNote = null;
@@ -76,6 +77,8 @@ class MatterPage extends HTMLElement {
 	disconnectedCallback() {
 		clearTimeout(this.#refreshing);
 		this.#refreshing = null;
+		clearTimeout(this.#again);
+		this.#again = null;
 		this.#stopDevices?.();
 		this.#stopDevices = undefined;
 	}
@@ -92,6 +95,10 @@ class MatterPage extends HTMLElement {
 		this.#nodesError = nodes.ok ? null : nodes.error;
 		this.#drawStatus();
 		await this.#refreshBridge();
+		// Nothing tells the page when the Matter server or the bridge is up:
+		// look again while one is not, or "starting" stays for good.
+		clearTimeout(this.#again);
+		this.#again = this.isConnected && waiting(this.#status, this.#bridge) ? setTimeout(() => this.#refresh(), 5000) : null;
 	}
 
 	async #refreshBridge() {

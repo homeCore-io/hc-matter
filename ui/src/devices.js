@@ -42,6 +42,7 @@ class MatterDevices extends HTMLElement {
 	#busy = new Set();
 	#tick;
 	#refreshing = null;
+	#again = null; // the next look while the plugin is still reading its devices
 	#tools;
 
 	constructor() {
@@ -108,6 +109,8 @@ class MatterDevices extends HTMLElement {
 		clearInterval(this.#tick);
 		clearTimeout(this.#refreshing);
 		this.#refreshing = null;
+		clearTimeout(this.#again);
+		this.#again = null;
 		this.#stopDevices?.();
 		this.#stopDevices = undefined;
 		this.#stopAlerts?.();
@@ -121,8 +124,12 @@ class MatterDevices extends HTMLElement {
 		if (nodes.ok) this.#nodes = nodes.data.nodes ?? [];
 		// Kept as last read, and said: not a list that quietly stops changing.
 		this.#nodesError = nodes.ok ? null : nodes.error;
-		this.#loaded = true;
+		// An empty list from a plugin still reading it is not "nothing paired".
+		const reading = nodes.ok && nodes.data.reading === true;
+		this.#loaded = !reading;
 		this.#drawNodes();
+		clearTimeout(this.#again);
+		this.#again = this.isConnected && (reading || !nodes.ok) ? setTimeout(() => this.#refresh(), 5000) : null;
 	}
 
 	#refreshSoon() {
@@ -286,7 +293,7 @@ class MatterDevices extends HTMLElement {
 		const all = this.#nodes;
 		// A read that failed: a notice with the reason, and the last list read.
 		this.shadowRoot.getElementById('notice').innerHTML = this.#nodesError
-			? `<div class="hc-notice bad" role="alert"><span class="hc-notice-text"><strong>Could not read the paired devices</strong><span class="hc-small">${esc(this.#nodesError)}${all.length ? ' This is the list as last read.' : ''} It is read again when a device changes, or when you open this page again.</span></span></div>`
+			? `<div class="hc-notice bad" role="alert"><span class="hc-notice-text"><strong>Could not read the paired devices</strong><span class="hc-small">${esc(this.#nodesError)}${all.length ? ' This is the list as last read.' : ''} Trying again every 5 seconds.</span></span></div>`
 			: '';
 		// Asked even with nothing paired, so the tools show no "Nothing matches" from an older list.
 		const { groups, alone, total } = this.#groups();

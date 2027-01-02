@@ -1,7 +1,7 @@
 // The screen's logic, on the built modules (npm run build first).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ago, deviceNow, deviceRows, devicesKey, formatManualCode, groupRows, kindWords, looksLikeCode, nodeHeard, nodeRank, pairingView, qrSvg, saysKey, timeLeft, updateReady, updateWords } from '../dist/lib.js';
+import { ago, deviceNow, deviceRows, devicesKey, formatManualCode, groupRows, kindWords, looksLikeCode, nodeHeard, nodeRank, pairingView, qrSvg, saysKey, timeLeft, updateReady, updateWords, waiting } from '../dist/lib.js';
 
 test('prints manual codes the way Matter does', () => {
 	assert.equal(formatManualCode('34970112332'), '3497-011-2332');
@@ -171,4 +171,14 @@ test('what the lines say changes with on, open and locked, not with a reading', 
 	const key = saysKey([lamp]);
 	assert.equal(saysKey([{ ...lamp, attributes: { on: true, power_w: 9 } }]), key);
 	assert.notEqual(saysKey([{ ...lamp, attributes: { on: false } }]), key);
+});
+
+test('the Overview looks again until everything is up', () => {
+	const up = { connected: true };
+	assert.equal(waiting({ connected: false }, { enabled: false }), true);
+	assert.equal(waiting(up, { error: 'no answer' }), true);
+	assert.equal(waiting(up, { enabled: false }), false);
+	assert.equal(waiting(up, { enabled: true, running: false }), true);
+	assert.equal(waiting(up, { enabled: true, running: true, has_access: true, following_homecore: false }), true);
+	assert.equal(waiting(up, { enabled: true, running: true, has_access: true, following_homecore: true }), false);
 });
