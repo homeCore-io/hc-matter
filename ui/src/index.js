@@ -228,7 +228,7 @@ class MatterPage extends HTMLElement {
 		const failing = s?.problem === 'failing';
 		const apps = (b?.fabrics ?? []).length;
 		el.innerHTML = [
-			stat('Paired devices', n || this.#nodesRead ? n : 'Reading', n ? (silent ? `${silent} not answering` : 'All answering') : this.#nodesRead ? 'Nothing paired yet' : 'From the Matter server', silent > 0),
+			stat('Paired devices', n || this.#nodesRead ? n : 'Reading', n ? (silent ? `${silent} offline` : 'All online') : this.#nodesRead ? 'Nothing paired yet' : 'From the Matter server', silent > 0),
 			stat('Matter server', s?.connected ? 'Running' : failing ? 'Keeps stopping' : 'Starting', s?.connected ? `Version ${s.version ?? ''}` : failing ? "See the plugin's log" : 'This takes a few seconds', failing),
 			stat('Networks', s?.connected ? `Wi-Fi ${s.wifi_credentials_set ? 'set' : 'not set'}` : 'Not read yet', s?.connected ? `Thread ${s.thread_credentials_set ? 'set' : 'not set'}` : 'For devices new to your network'),
 			stat('Shared out', b?.enabled ? `${b.shared ?? 0} shared` : 'Off', b?.enabled ? (apps ? `Paired with ${apps} app${apps === 1 ? '' : 's'}` : 'Not paired with an app yet') : 'Other apps see nothing'),
@@ -257,7 +257,7 @@ class MatterPage extends HTMLElement {
 		const silent = this.#nodes.filter((n) => !n.available);
 		if (silent.length) {
 			const names = silent.slice(0, 3).map((n) => n.name).join(', ');
-			out.push(`<div class="hc-notice bad" role="status"><span class="hc-notice-text"><strong>${silent.length === 1 ? '1 paired device is not answering' : `${silent.length} paired devices are not answering`}</strong>
+			out.push(`<div class="hc-notice bad" role="status"><span class="hc-notice-text"><strong>${silent.length === 1 ? '1 paired device is offline' : `${silent.length} paired devices are offline`}</strong>
 				<span class="hc-small">${esc(names)}${silent.length > 3 ? ` and ${silent.length - 3} more` : ''}</span></span>
 				${this.#older ? '' : `<button class="hc-btn small" data-go="silent">${silent.length === 1 ? 'See it' : 'See them'}</button>`}</div>`);
 		}

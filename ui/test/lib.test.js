@@ -150,15 +150,19 @@ test('rows are drawn a group per node, its devices by kind then name, saying how
 	assert.deepEqual([some.devices.map((d) => d.name), some.of], [['Lamp'], 3]);
 });
 
-test('a device says it is not answering, or what it is set to, or that it answers', () => {
+test('a device says it is offline, or what it is set to, or that it is there', () => {
 	const [shelf, door, lamp] = bridge.devices;
-	assert.deepEqual(deviceNow(bridge, shelf, { attributes: { on: true } }), ['bad', 'Not answering']);
-	assert.deepEqual(deviceNow({ ...bridge, available: false }, lamp, { attributes: { on: true } }), ['bad', 'Not answering']);
+	assert.deepEqual(deviceNow(bridge, shelf, { attributes: { on: true } }), ['bad', 'Offline']);
+	assert.deepEqual(deviceNow({ ...bridge, available: false }, lamp, { attributes: { on: true } }), ['bad', 'Offline']);
 	assert.deepEqual(deviceNow(bridge, lamp, { attributes: { on: true, brightness_pct: 40 } }), ['on', 'On']);
 	assert.deepEqual(deviceNow(bridge, door, { attributes: { open: false } }), ['off', 'Closed']);
 	assert.deepEqual(deviceNow(bridge, door, { attributes: { locked: false } }), ['on', 'Unlocked']);
-	assert.deepEqual(deviceNow(bridge, door, { attributes: { power_w: 3 } }), ['good', 'Answering']);
-	assert.deepEqual(deviceNow(bridge, door, undefined), ['good', 'Answering']);
+	assert.deepEqual(deviceNow(bridge, door, { attributes: { power_w: 3 } }), ['good', 'Online']);
+	assert.deepEqual(deviceNow(bridge, door, undefined), ['good', 'Online']);
+	// The app's own line for it, where the app gives one.
+	const host = { devices: { state: () => ({ tone: 'on', line: 'Open for 5 min' }) } };
+	assert.deepEqual(deviceNow(bridge, door, { attributes: { open: true } }, host), ['on', 'Open for 5 min']);
+	assert.deepEqual(deviceNow(bridge, shelf, { attributes: { open: true } }, host), ['bad', 'Offline']);
 });
 
 test('a kind is said in words', () => {
@@ -185,6 +189,6 @@ test('the Overview looks again until everything is up', () => {
 
 test('a lock that can not say is not shown as fine', () => {
 	const node = { available: true };
-	assert.deepEqual(deviceNow(node, { type: 'lock', available: true }, { attributes: { locked: null } }), ['bad', 'Lock state not known']);
-	assert.deepEqual(deviceNow(node, { type: 'lock', available: true }, { attributes: { locked: true } }), ['good', 'Locked']);
+	assert.deepEqual(deviceNow(node, { type: 'lock', available: true }, { attributes: { locked: null } }), ['off', 'Not known yet']);
+	assert.deepEqual(deviceNow(node, { type: 'lock', available: true }, { attributes: { locked: true } }), ['off', 'Locked']);
 });

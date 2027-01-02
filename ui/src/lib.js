@@ -2,6 +2,8 @@
 // tested with node --test (ui/test/).
 
 import qrcode from './qrcode.mjs';
+import { stateOf } from './screen.js';
+export { ago, heard } from './screen.js';
 
 /** A manual pairing code the way Matter prints it: 4-3-4, or 4-3-4-5-5. */
 export function formatManualCode(code) {
@@ -185,16 +187,6 @@ export function nodeHeard(node, live) {
 	return at;
 }
 
-/** "5 min ago", for when something was last heard. */
-export function ago(at, now = Date.now()) {
-	if (!Number.isFinite(at)) return '';
-	const s = Math.max(0, (now - at) / 1000);
-	if (s < 60) return 'just now';
-	if (s < 3600) return `${Math.round(s / 60)} min ago`;
-	if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-	return `${Math.round(s / 86400)} d ago`;
-}
-
 // ── A paired device and the homeCore devices it provides ────────────────
 
 /** A homeCore device's kind in words: "contact_sensor" is "Contact sensor". */
@@ -204,20 +196,22 @@ export function kindWords(type) {
 }
 
 /**
- * What a device says now, as [tone, words]: not answering (it, or the
- * paired device it is part of), else what it is set to where that is a
- * plain yes or no (on, locked, open), else that it answers. `d` is the
- * plugin's word on it, `live` homeCore's device when it has one. Readings
- * that move all the time (power, temperature) are left to the device's page.
+ * What a device says now, as [tone, words]: offline (it, or the paired
+ * device it is part of), else the app's own line for it, else (an older app)
+ * what it is set to where that is a plain yes or no, else that it is there.
+ * `d` is the plugin's word on it, `live` homeCore's device when it has one.
  */
-export function deviceNow(node, d, live) {
-	if (!node.available || !d.available || live?.available === false) return ['bad', 'Not answering'];
-	const a = live?.attributes ?? {};
-	if (d.type === 'lock' && live && typeof a.locked !== 'boolean') return ['bad', 'Lock state not known'];
-	if (typeof a.locked === 'boolean') return a.locked ? ['good', 'Locked'] : ['on', 'Unlocked'];
-	if (typeof a.open === 'boolean') return a.open ? ['on', 'Open'] : ['off', 'Closed'];
-	if (typeof a.on === 'boolean') return a.on ? ['on', 'On'] : ['off', 'Off'];
-	return ['good', 'Answering'];
+export function deviceNow(node, d, live, host) {
+	if (!node.available || !d.available || live?.available === false) return ['bad', 'Offline'];
+	const own = () => {
+		const a = live?.attributes ?? {};
+		if (d.type === 'lock' && live && typeof a.locked !== 'boolean') return ['off', 'Not known yet'];
+		if (typeof a.locked === 'boolean') return a.locked ? ['off', 'Locked'] : ['on', 'Unlocked'];
+		if (typeof a.open === 'boolean') return a.open ? ['on', 'Open'] : ['off', 'Closed'];
+		if (typeof a.on === 'boolean') return a.on ? ['on', 'On'] : ['off', 'Off'];
+		return ['good', 'Online'];
+	};
+	return live ? stateOf(host, live, own) : own();
 }
 
 /**

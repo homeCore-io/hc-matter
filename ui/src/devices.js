@@ -15,7 +15,7 @@ import { ago, deviceNow, deviceRows, devicesKey, formatManualCode, groupRows, ki
 const CHIPS = [
 	{ id: 'bridges', label: 'Bridges' },
 	{ id: 'update', label: 'Update ready' },
-	{ id: 'silent', label: 'Not answering', bad: true },
+	{ id: 'silent', label: 'Offline', bad: true },
 ];
 // Last heard is what homeCore knows from a node's devices; one it knows nothing of goes last.
 const SORTS = [
@@ -86,6 +86,9 @@ class MatterDevices extends HTMLElement {
 			if (!same && !first) this.#refreshSoon();
 			// A device turned on or off, opened or locked: its line says so, with nothing to ask.
 			else if (!said && !first) this.#drawNodes();
+			// A reading moved: its words change where they are, and nothing else
+			// is drawn again, so a button someone is on stays theirs.
+			else if (!first) this.#sayAgain();
 		});
 		// homeCore's alerts on the devices: an update that waits, and trouble.
 		this.#stopAlerts?.();
@@ -265,7 +268,7 @@ class MatterDevices extends HTMLElement {
 				if (!r.node) return [name(r), r.live.name, kindWords(r.live.device_type), r.live.room];
 				const n = r.node;
 				const of = [n.name, n.vendor, n.product, n.firmware, n.serial_number, n.is_bridge ? 'bridge' : ''];
-				return r.d ? [...of, label(r.d), r.d.name, kindWords(r.d.type), this.#live(r.d.id)?.room, deviceNow(n, r.d, this.#live(r.d.id))[1]] : of;
+				return r.d ? [...of, label(r.d), r.d.name, kindWords(r.d.type), this.#live(r.d.id)?.room, deviceNow(n, r.d, this.#live(r.d.id), this.#host)[1]] : of;
 			},
 			chips: {
 				bridges: (r) => !!r.node?.is_bridge,
@@ -301,7 +304,7 @@ class MatterDevices extends HTMLElement {
 		this.shadowRoot.getElementById('count').textContent = all.length ? `${all.length} paired, ${provided} in homeCore` : '';
 		const aloneEl = this.shadowRoot.getElementById('alone');
 		aloneEl.hidden = !alone.length;
-		aloneEl.querySelector('ul').innerHTML = alone.map((live) => this.#lineHtml(live.device_id, this.#host.devices.label(live), [kindWords(live.device_type), live.room], live.available === false ? ['bad', 'Not answering'] : ['good', 'Answering'])).join('');
+		aloneEl.querySelector('ul').innerHTML = alone.map((live) => this.#lineHtml(live.device_id, this.#host.devices.label(live), [kindWords(live.device_type), live.room], deviceNow({ available: true }, { type: live.device_type, available: true }, live, this.#host))).join('');
 		if (!all.length) {
 			// Nothing paired: said even when the search finds none of the devices left over.
 			this.shadowRoot.getElementById('list').hidden = !!total && !alone.length;
@@ -319,7 +322,20 @@ class MatterDevices extends HTMLElement {
 
 	/** A homeCore device's line: its name (which opens it), its kind and room, and what it says now. */
 	#lineHtml(id, name, facts, [tone, words]) {
-		return `<li class="hc-item"><span class="hc-item-body line"><button class="node-name" data-open="${esc(id)}">${esc(name)}</button><span class="hc-small">${esc(facts.filter(Boolean).join(' · '))}</span></span><span class="hc-state ${tone}">${esc(words)}</span></li>`;
+		return `<li class="hc-item"><span class="hc-item-body line"><button class="node-name" data-open="${esc(id)}">${esc(name)}</button><span class="hc-small">${esc(facts.filter(Boolean).join(' · '))}</span></span><span data-says="${esc(id)}" class="${tone ? `hc-state ${tone}` : ''}">${esc(words)}</span></li>`;
+	}
+
+	/** What each device says now, in the lines already drawn. */
+	#sayAgain() {
+		for (const el of this.shadowRoot.querySelectorAll('[data-says]')) {
+			const live = this.#live(el.dataset.says);
+			if (!live) continue;
+			const node = this.#nodes.find((n) => n.devices.some((d) => d.id === live.device_id));
+			const d = node?.devices.find((x) => x.id === live.device_id) ?? { type: live.device_type, available: true };
+			const [tone, words] = deviceNow(node ?? { available: true }, d, live, this.#host);
+			if (el.textContent !== words) el.textContent = words;
+			el.className = tone ? `hc-state ${tone}` : '';
+		}
 	}
 
 	#nodeHtml(n, shown = n.devices, of = n.devices.length) {
@@ -330,7 +346,7 @@ class MatterDevices extends HTMLElement {
 			.filter(Boolean)
 			.map(esc)
 			.join(' · ');
-		const devices = shown.map((d) => this.#lineHtml(d.id, this.#deviceLabel(d), [kindWords(d.type), this.#live(d.id)?.room], deviceNow(n, d, this.#live(d.id)))).join('');
+		const devices = shown.map((d) => this.#lineHtml(d.id, this.#deviceLabel(d), [kindWords(d.type), this.#live(d.id)?.room], deviceNow(n, d, this.#live(d.id), this.#host))).join('');
 		const provides = shown.length < of ? `${shown.length} of ${of} devices it provides` : 'Devices it provides';
 		const share = this.#share.get(n.node_id);
 		const fabrics = this.#fabrics.get(n.node_id);
@@ -343,7 +359,7 @@ class MatterDevices extends HTMLElement {
 		return `<div class="node" data-node="${id}">
 			<div class="node-head">
 				${name}
-				<span class="hc-state ${n.available ? 'good' : 'bad'}">${n.available ? 'Answering' : 'Not answering'}</span>
+				<span class="hc-state ${n.available ? 'good' : 'bad'}">${n.available ? 'Online' : 'Offline'}</span>
 				${n.is_bridge ? '<span class="hc-state tag off">Bridge</span>' : ''}
 				${update ? `<span class="hc-state tag on">${esc(update)}</span>` : ''}
 				${this.#isReady(n) ? '<span class="hc-state tag on">Update ready</span>' : ''}
